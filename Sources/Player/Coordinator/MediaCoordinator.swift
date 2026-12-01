@@ -448,7 +448,7 @@ public final class MediaCoordinator: ObservableObject {
                     SubtitleManager.shared.selectTrack(initial)
                 }
                 if !extracted.subtitles.isEmpty {
-                    log("💬 Loaded \(extracted.subtitles.count) subtitles/captions (including auto-generated).", level: .info)
+                    log("💬 Loaded \(extracted.subtitles.count) creator subtitle track(s).", level: .info)
                 }
                 log("🎯 Resolved online media: \"\(extracted.title)\" by \(extracted.uploader ?? "Unknown") [\(extracted.resolution ?? "Auto")]", level: .success)
 

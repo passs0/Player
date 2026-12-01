@@ -31,6 +31,7 @@ public final class SubtitleManager: ObservableObject {
     private var downloadedRangesByTrack: [String: [ClosedRange<Double>]] = [:]
     private var nativeLegibleText: String? = nil
     private var nativeLegiblePosition: SubtitlePosition = .bottom
+    private var liveCaptionText: String? = nil
     private var downloadTask: Task<Void, Never>?
     private var activeFFmpegProcess: Process?
     private var activeOutPipe: Pipe?
@@ -98,6 +99,10 @@ public final class SubtitleManager: ObservableObject {
         PlayerController.shared.syncNativeSubtitleSelection(for: track)
 
         guard let track = track else { return }
+
+        if LiveCaptionManager.shared.isEnabled {
+            LiveCaptionManager.shared.stop()
+        }
 
         // Check memory cache first
         if let cached = cuesCache[track.id], !cached.isEmpty {
@@ -218,6 +223,13 @@ public final class SubtitleManager: ObservableObject {
             nativeLegibleText = nil
             nativeLegiblePosition = .bottom
         }
+        refreshDisplayedCue(for: PlayerController.shared.currentTime)
+    }
+
+    /// Updates the displayed caption text from on-device Apple Speech / Translation live captions.
+    public func updateLiveCaptionText(_ text: String?) {
+        let cleaned = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        liveCaptionText = (cleaned?.isEmpty == false) ? cleaned : nil
         refreshDisplayedCue(for: PlayerController.shared.currentTime)
     }
 
@@ -452,7 +464,12 @@ public final class SubtitleManager: ObservableObject {
 
     private func refreshDisplayedCue(for currentTime: Double) {
         guard selectedTrack != nil else {
-            if currentCueText != nil {
+            if let live = liveCaptionText, !live.isEmpty {
+                if currentCueText != live || currentCuePosition != .bottom {
+                    currentCueText = live
+                    currentCuePosition = .bottom
+                }
+            } else if currentCueText != nil {
                 currentCueText = nil
                 currentCuePosition = .bottom
             }
@@ -557,6 +574,8 @@ public final class SubtitleManager: ObservableObject {
     /// Clears all tracks and cues when playback resets.
     public func reset() {
         cancelActiveExtraction()
+        LiveCaptionManager.shared.stop()
+        liveCaptionText = nil
         availableTracks.removeAll()
         selectedTrack = nil
         currentCueText = nil

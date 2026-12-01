@@ -78,6 +78,8 @@ public final class OptionsMenuPresenter: NSObject {
             let loadAudioSubsItem = createMenuItem(title: "Load External Lyrics/Subtitles…", systemImage: "folder", action: #selector(handleLoadExternalSubtitles))
             subsMenu.addItem(loadAudioSubsItem)
 
+            appendLiveCaptionItems(to: subsMenu)
+
             subsItem.submenu = subsMenu
             menu.addItem(subsItem)
 
@@ -143,6 +145,8 @@ public final class OptionsMenuPresenter: NSObject {
 
             let loadExternalItem = createMenuItem(title: "Load External Subtitles…", systemImage: "folder", action: #selector(handleLoadExternalSubtitles))
             subsMenu.addItem(loadExternalItem)
+
+            appendLiveCaptionItems(to: subsMenu)
 
             subsMenu.addItem(NSMenuItem.separator())
 
@@ -247,6 +251,46 @@ public final class OptionsMenuPresenter: NSObject {
             // maintaining a generous 26pt clearance above the HUD bar to ensure drop shadows never overlap the ellipsis button
             let pt = NSPoint(x: mousePt.x, y: mousePt.y + 26)
             menu.popUp(positioning: menu.items.last, at: pt, in: cv)
+        }
+    }
+
+    private func appendLiveCaptionItems(to subsMenu: NSMenu) {
+        subsMenu.addItem(NSMenuItem.separator())
+        let liveCaptions = LiveCaptionManager.shared
+        let liveItem = createMenuItem(
+            title: "Live Captions (On-Device)",
+            systemImage: "waveform.and.mic",
+            action: #selector(handleToggleLiveCaptions)
+        )
+        liveItem.state = liveCaptions.isEnabled ? .on : .off
+        subsMenu.addItem(liveItem)
+
+        let sourceItem = createMenuItem(title: "Spoken Language", systemImage: "globe")
+        let sourceMenu = NSMenu(title: "Spoken Language")
+        sourceMenu.autoenablesItems = false
+        for lang in LiveCaptionManager.sourceLanguages {
+            let item = NSMenuItem(title: lang.name, action: #selector(handleSelectLiveCaptionSource(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = lang.id
+            item.state = (liveCaptions.sourceLanguage == lang.id) ? .on : .off
+            sourceMenu.addItem(item)
+        }
+        sourceItem.submenu = sourceMenu
+        subsMenu.addItem(sourceItem)
+
+        if #available(macOS 26.0, *) {
+            let transItem = createMenuItem(title: "Translate Captions", systemImage: "translate")
+            let transMenu = NSMenu(title: "Translate Captions")
+            transMenu.autoenablesItems = false
+            for lang in LiveCaptionManager.targetLanguages {
+                let item = NSMenuItem(title: lang.name, action: #selector(handleSelectLiveCaptionTarget(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = lang.id
+                item.state = (liveCaptions.targetLanguage == lang.id) ? .on : .off
+                transMenu.addItem(item)
+            }
+            transItem.submenu = transMenu
+            subsMenu.addItem(transItem)
         }
     }
 
@@ -378,5 +422,21 @@ public final class OptionsMenuPresenter: NSObject {
 
     @objc private func handleOpenEngines() {
         NotificationCenter.default.post(name: .openPrerequisitesSheetNotification, object: nil)
+    }
+
+    @objc private func handleToggleLiveCaptions() {
+        LiveCaptionManager.shared.toggle()
+    }
+
+    @objc private func handleSelectLiveCaptionSource(_ sender: NSMenuItem) {
+        if let code = sender.representedObject as? String {
+            LiveCaptionManager.shared.sourceLanguage = code
+        }
+    }
+
+    @objc private func handleSelectLiveCaptionTarget(_ sender: NSMenuItem) {
+        if let code = sender.representedObject as? String {
+            LiveCaptionManager.shared.targetLanguage = code
+        }
     }
 }

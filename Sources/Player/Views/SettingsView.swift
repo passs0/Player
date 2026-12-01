@@ -109,6 +109,7 @@ public struct SettingsView: View {
 
     @ObservedObject private var subtitles = SubtitleManager.shared
     @ObservedObject private var openSubtitles = OpenSubtitlesService.shared
+    @ObservedObject private var liveCaptions = LiveCaptionManager.shared
 
     private var subtitlesTab: some View {
         Form {
@@ -122,6 +123,26 @@ public struct SettingsView: View {
                 }
 
                 Text("Display Height places captions cleanly inside the black cinema bars below the picture.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Section("Live Captions & Translation (On-Device)") {
+                Picker("Spoken Language", selection: $liveCaptions.sourceLanguage) {
+                    ForEach(LiveCaptionManager.sourceLanguages) { lang in
+                        Text(lang.name).tag(lang.id)
+                    }
+                }
+
+                if #available(macOS 26.0, *) {
+                    Picker("Translate To", selection: $liveCaptions.targetLanguage) {
+                        ForEach(LiveCaptionManager.targetLanguages) { lang in
+                            Text(lang.name).tag(lang.id)
+                        }
+                    }
+                }
+
+                Text("Powered by Apple on-device Speech Recognition and Translation. Enable during playback via Subtitles → Live Captions.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
