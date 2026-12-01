@@ -1,8 +1,7 @@
 import Foundation
-import AVFoundation
+@preconcurrency import AVFoundation
 import Combine
 import MediaToolbox
-import ScreenCaptureKit
 import Speech
 import SwiftUI
 #if canImport(Translation)
@@ -10,8 +9,8 @@ import Translation
 #endif
 
 /// On-device Live Captions & Real-Time Neural Translation powered by Apple Speech & Translation frameworks.
-/// Uses in-process `MTAudioProcessingTap` for local/direct media (no Screen Recording permission needed)
-/// and falls back to `ScreenCaptureKit` for remote HLS streams.
+/// Uses in-process `MTAudioProcessingTap` for local/direct media and a lightweight `ffmpeg` PCM reader
+/// for remote HLS streams (zero Screen Recording permission required).
 @MainActor
 public final class LiveCaptionManager: NSObject, ObservableObject {
     public static let shared = LiveCaptionManager()
@@ -66,8 +65,12 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         }
     }
 
-    private var stream: SCStream?
     private weak var tappedItem: AVPlayerItem?
+    private var streamAudioProcess: Process?
+    private var streamAudioPipe: Pipe?
+    private var isUsingStreamReader: Bool = false
+    private var playbackCancellable: AnyCancellable?
+
     private let audioQueue = DispatchQueue(label: "player.livecaptions.audio", qos: .userInitiated)
     private let requestLock = NSLock()
     private nonisolated(unsafe) var activeRequestForAudioQueue: SFSpeechAudioBufferRecognitionRequest?
@@ -123,9 +126,10 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         self.isEnabled = true
         startRecognitionSession()
 
-        // Prefer in-process MTAudioProcessingTap for local/direct files (zero Screen Recording permission needed)
+        // 1. Prefer in-process MTAudioProcessingTap for local/direct files
         if let item = PlayerController.shared.player.currentItem,
            await attachAudioTap(to: item) {
+            isUsingStreamReader = false
             SubtitleManager.shared.updateLiveCaptionText("Listening…")
             scheduleClearTimer()
             let langName = Self.sourceLanguages.first(where: { $0.id == sourceLanguage })?.name ?? sourceLanguage
@@ -133,42 +137,46 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
             return
         }
 
-        // Fallback to ScreenCaptureKit for remote HLS streams (e.g. YouTube)
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let display = content.displays.first else {
-                stop()
-                PlayerController.shared.showHUD(message: "No Display Available", iconName: "exclamationmark.triangle")
-                return
+        // 2. For HLS / online streams (e.g. YouTube), stream 16kHz mono PCM via ffmpeg in real time
+        guard let streamURL = MediaCoordinator.shared.activePlayableURL,
+              let ffmpegPath = ToolLocator.shared.path(for: "ffmpeg") else {
+            stop()
+            PlayerController.shared.showHUD(message: "Live Captions Unavailable", iconName: "exclamationmark.triangle")
+            return
+        }
+
+        isUsingStreamReader = true
+        if PlayerController.shared.isPlaying {
+            startStreamAudioReader(ffmpegPath: ffmpegPath, streamURL: streamURL, startTime: PlayerTimeState.shared.currentTime)
+        }
+
+        playbackCancellable = PlayerController.shared.$isPlaying
+            .removeDuplicates()
+            .sink { [weak self] playing in
+                guard let self, self.isEnabled, self.isUsingStreamReader else { return }
+                if playing {
+                    if let url = MediaCoordinator.shared.activePlayableURL,
+                       let ff = ToolLocator.shared.path(for: "ffmpeg") {
+                        self.startStreamAudioReader(ffmpegPath: ff, streamURL: url, startTime: PlayerTimeState.shared.currentTime)
+                    }
+                } else {
+                    self.stopStreamAudioReader()
+                }
             }
 
-            let filter = SCContentFilter(display: display, excludingWindows: [])
-            let config = SCStreamConfiguration()
-            config.capturesAudio = true
-            config.excludesCurrentProcessAudio = false
-            config.sampleRate = 16000
-            config.channelCount = 1
-            config.width = 2
-            config.height = 2
-            config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        SubtitleManager.shared.updateLiveCaptionText("Listening…")
+        scheduleClearTimer()
+        let langName = Self.sourceLanguages.first(where: { $0.id == sourceLanguage })?.name ?? sourceLanguage
+        PlayerController.shared.showHUD(message: "Live Captions: \(langName)", iconName: "waveform.and.mic")
+    }
 
-            let scStream = SCStream(filter: filter, configuration: config, delegate: self)
-            try scStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
-            try await scStream.startCapture()
-
-            self.stream = scStream
-            SubtitleManager.shared.updateLiveCaptionText("Listening…")
-            scheduleClearTimer()
-
-            let langName = Self.sourceLanguages.first(where: { $0.id == sourceLanguage })?.name ?? sourceLanguage
-            PlayerController.shared.showHUD(message: "Live Captions: \(langName)", iconName: "waveform.and.mic")
-        } catch {
-            MediaCoordinator.shared.log("❌ Live Captions capture error: \(error.localizedDescription)", level: .error)
-            stop()
-            PlayerController.shared.showHUD(
-                message: "Allow Screen & Audio Recording in System Settings",
-                iconName: "exclamationmark.triangle"
-            )
+    public func handleSeek(to targetSeconds: Double) {
+        guard isEnabled, isUsingStreamReader else { return }
+        stopStreamAudioReader()
+        if PlayerController.shared.isPlaying,
+           let url = MediaCoordinator.shared.activePlayableURL,
+           let ff = ToolLocator.shared.path(for: "ffmpeg") {
+            startStreamAudioReader(ffmpegPath: ff, streamURL: url, startTime: targetSeconds)
         }
     }
 
@@ -179,6 +187,11 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         translationTask = nil
         clearTimer?.cancel()
         clearTimer = nil
+        playbackCancellable?.cancel()
+        playbackCancellable = nil
+
+        stopStreamAudioReader()
+        isUsingStreamReader = false
 
         requestLock.lock()
         activeRequestForAudioQueue = nil
@@ -196,23 +209,89 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
             tappedItem = nil
         }
 
-        if let scStream = stream {
-            stream = nil
-            Task.detached {
-                try? await scStream.stopCapture()
-            }
-        }
-
         isEnabled = false
         lastRecognizedSegment = ""
         lastTranslationInput = ""
         SubtitleManager.shared.updateLiveCaptionText(nil)
     }
 
-    // MARK: - In-Process MTAudioProcessingTap
+    // MARK: - Stream Audio Reader (HLS / YouTube)
+
+    private func startStreamAudioReader(ffmpegPath: String, streamURL: URL, startTime: Double) {
+        stopStreamAudioReader()
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffmpegPath)
+        var args = [
+            "-v", "error",
+            "-nostdin",
+            "-re"
+        ]
+        let relativeStart = max(0, startTime - PlayerController.shared.streamTimeOffset)
+        if relativeStart > 0.5 {
+            args.append(contentsOf: ["-ss", String(format: "%.2f", relativeStart)])
+        }
+        args.append(contentsOf: [
+            "-i", streamURL.isFileURL ? streamURL.path : streamURL.absoluteString,
+            "-vn",
+            "-ac", "1",
+            "-ar", "16000",
+            "-f", "s16le",
+            "pipe:1"
+        ])
+        proc.arguments = args
+
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+
+        guard let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true) else {
+            return
+        }
+
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            let frameCount = AVAudioFrameCount(data.count / 2)
+            guard frameCount > 0,
+                  let buffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: frameCount) else {
+                return
+            }
+            buffer.frameLength = frameCount
+            if let dst = buffer.int16ChannelData?[0] {
+                data.withUnsafeBytes { raw in
+                    if let src = raw.baseAddress {
+                        memcpy(dst, src, Int(frameCount) * 2)
+                    }
+                }
+            }
+            self?.enqueueAudioBuffer(buffer)
+        }
+
+        do {
+            try proc.run()
+            self.streamAudioProcess = proc
+            self.streamAudioPipe = outPipe
+        } catch {
+            outPipe.fileHandleForReading.readabilityHandler = nil
+        }
+    }
+
+    private func stopStreamAudioReader() {
+        streamAudioPipe?.fileHandleForReading.readabilityHandler = nil
+        streamAudioPipe = nil
+        if let proc = streamAudioProcess, proc.isRunning {
+            proc.terminate()
+        }
+        streamAudioProcess = nil
+    }
+
+    // MARK: - In-Process MTAudioProcessingTap (Local / Direct Media)
 
     private func attachAudioTap(to item: AVPlayerItem) async -> Bool {
-        // Remote HLS playlists (.m3u8) cannot be tapped via AVAssetTrack audioMix
         if let urlAsset = item.asset as? AVURLAsset, urlAsset.url.pathExtension.lowercased() == "m3u8" {
             return false
         }
@@ -433,7 +512,6 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
             let sourceID = sourceLanguage
             let targetID = targetLanguage
             translationTask = Task { @MainActor [weak self] in
-                // Small debounce so rapid partial words coalesce cleanly
                 try? await Task.sleep(nanoseconds: 180_000_000)
                 guard let self, !Task.isCancelled, self.isEnabled else { return }
 
@@ -497,42 +575,5 @@ private final class TapContext: @unchecked Sendable {
     var audioFormat: AVAudioFormat?
     init(manager: LiveCaptionManager) {
         self.manager = manager
-    }
-}
-
-// MARK: - SCStreamOutput & SCStreamDelegate (HLS Fallback)
-
-extension LiveCaptionManager: SCStreamOutput, SCStreamDelegate {
-    nonisolated public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio, sampleBuffer.isValid else { return }
-        guard let pcmBuffer = Self.makePCMBuffer(from: sampleBuffer) else { return }
-        forwardBufferToRecognizer(pcmBuffer)
-    }
-
-    nonisolated public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Task { @MainActor [weak self] in
-            self?.stop()
-        }
-    }
-
-    private nonisolated static func makePCMBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
-        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc),
-              let audioFormat = AVAudioFormat(streamDescription: asbd) else {
-            return nil
-        }
-        let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
-        guard frameCount > 0, let pcmBuffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: frameCount) else {
-            return nil
-        }
-        pcmBuffer.frameLength = frameCount
-
-        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
-            sampleBuffer,
-            at: 0,
-            frameCount: Int32(frameCount),
-            into: pcmBuffer.mutableAudioBufferList
-        )
-        return status == noErr ? pcmBuffer : nil
     }
 }
