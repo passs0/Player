@@ -107,7 +107,7 @@ public final class PlayerController: ObservableObject {
     private var itemKeepUpObserver: NSKeyValueObservation?
     private var itemEndObserver: NSObjectProtocol?
     private var legibleOutput: AVPlayerItemLegibleOutput?
-    private var videoOutput: AVPlayerItemVideoOutput?
+    public private(set) var videoOutput: AVPlayerItemVideoOutput?
     private lazy var legibleDelegateBridge = LegibleOutputBridge { [weak self] text in
         Task { @MainActor [weak self] in
             guard self != nil else { return }

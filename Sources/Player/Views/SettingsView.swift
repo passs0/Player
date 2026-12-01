@@ -81,7 +81,7 @@ public struct SettingsView: View {
                 if enhancer.isAutomaticSuperResolutionEnabled || enhancer.activeMode == .metalFX {
                     HStack(spacing: 10) {
                         Text("Sharpness")
-                        Slider(value: $enhancer.intensity, in: 0.1...1.0, step: 0.05)
+                        Slider(value: $enhancer.intensity, in: 0.0...1.0, step: 0.05)
                         Text("\(Int((enhancer.intensity * 100).rounded()))%")
                             .font(.system(size: 12, weight: .medium, design: .monospaced))
                             .foregroundColor(.secondary)

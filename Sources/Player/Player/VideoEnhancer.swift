@@ -2,10 +2,12 @@ import AppKit
 import AVFoundation
 import CoreImage
 import Combine
+import Metal
+import MetalFX
 
 /// Real-time GPU video upscaling and enhancement engine for Player.
-/// Leverages macOS native CoreAnimation and CoreImage hardware pipelines
-/// for zero-battery-drain, zero-file-bloat spatial sharpening and super-resolution.
+/// Uses Apple's native `MTLFXSpatialScaler` on Apple Silicon when MetalFX Super-Resolution is active,
+/// and falls back to zero-copy `AVPlayerLayer` + CoreImage filters otherwise.
 @MainActor
 public final class VideoEnhancer: ObservableObject {
     public static let shared = VideoEnhancer()
@@ -16,16 +18,17 @@ public final class VideoEnhancer: ObservableObject {
     @Published public var isAutomaticSuperResolutionEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isAutomaticSuperResolutionEnabled, forKey: Self.autoSuperResKey)
+            updateMetalFXState()
             if let layer = activePlayerLayer {
                 applyCurrentMode(to: layer)
             }
         }
     }
 
-    /// Adjustable sharpening/upscaling intensity from 0.1 (subtle) to 1.0 (maximum).
+    /// Adjustable detail/sharpening intensity from 0.0 (pure MetalFX) to 1.0 (maximum).
     @Published public var intensity: Double {
         didSet {
-            let clamped = max(0.1, min(1.0, intensity))
+            let clamped = max(0.0, min(1.0, intensity))
             if abs(clamped - intensity) > 0.0001 {
                 intensity = clamped
                 return
@@ -88,6 +91,12 @@ public final class VideoEnhancer: ObservableObject {
     }
 
     @Published public private(set) var activeMode: EnhancementMode
+    @Published public private(set) var isMetalFXActive: Bool = false
+
+    public let supportsMetalFX: Bool = {
+        guard let dev = MTLCreateSystemDefaultDevice() else { return false }
+        return MTLFXSpatialScalerDescriptor.supportsDevice(dev)
+    }()
 
     private weak var activePlayerLayer: AVPlayerLayer?
 
@@ -95,18 +104,23 @@ public final class VideoEnhancer: ObservableObject {
         let isAuto = UserDefaults.standard.object(forKey: Self.autoSuperResKey) as? Bool ?? true
         self.isAutomaticSuperResolutionEnabled = isAuto
         if let savedIntensity = UserDefaults.standard.object(forKey: Self.intensityKey) as? Double {
-            self.intensity = max(0.1, min(1.0, savedIntensity))
+            self.intensity = max(0.0, min(1.0, savedIntensity))
         } else {
-            self.intensity = 0.55
+            self.intensity = 0.25
         }
 
         if let savedRaw = UserDefaults.standard.string(forKey: Self.userDefaultsKey),
            let savedMode = EnhancementMode(rawValue: savedRaw) {
             self.activeMode = savedMode
         } else {
-            // Default to untouched native hardware rendering
             self.activeMode = .off
         }
+        updateMetalFXState()
+    }
+
+    private func updateMetalFXState() {
+        let wantsMetalFX = (activeMode == .metalFX) || (activeMode == .off && isAutomaticSuperResolutionEnabled)
+        isMetalFXActive = wantsMetalFX && supportsMetalFX
     }
 
     /// Registers the active AVPlayerLayer for live GPU filter application.
@@ -119,6 +133,7 @@ public final class VideoEnhancer: ObservableObject {
     public func setMode(_ mode: EnhancementMode) {
         self.activeMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: Self.userDefaultsKey)
+        updateMetalFXState()
         if let layer = activePlayerLayer {
             applyCurrentMode(to: layer)
         }
@@ -148,6 +163,12 @@ public final class VideoEnhancer: ObservableObject {
     }
 
     private func applyCurrentMode(to layer: AVPlayerLayer) {
+        if isMetalFXActive {
+            // MetalFXVideoView handles real MTLFXSpatialScaler rendering; keep AVPlayerLayer unfiltered.
+            layer.filters = nil
+            return
+        }
+
         if activeMode == .off {
             layer.filters = isAutomaticSuperResolutionEnabled ? makeSpatialSuperResFilters() : nil
             return

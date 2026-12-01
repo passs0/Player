@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import AVKit
 import AVFoundation
+import Combine
 
 /// Click-through NSHostingView so Picture-in-Picture native controls and window dragging remain fully interactive.
 private final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
@@ -81,6 +82,8 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
     public var pipController: AVPictureInPictureController?
     public var onFileDropped: ((URL) -> Void)?
     private var pipSubtitleHostingView: NSView?
+    private var metalFXView: MetalFXVideoView?
+    private var cancellables = Set<AnyCancellable>()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -105,6 +108,47 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         registerForDraggedTypes([.fileURL, .URL])
         PlayerController.shared.activePlayerNSView = self
         VideoEnhancer.shared.register(playerLayer: playerLayer)
+
+        Publishers.CombineLatest(
+            VideoEnhancer.shared.$isMetalFXActive,
+            PlayerController.shared.$isPictureInPictureActive
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] isMetalFX, isPiP in
+            self?.updateMetalFXVisibility(enabled: isMetalFX && !isPiP)
+        }
+        .store(in: &cancellables)
+
+        VideoEnhancer.shared.$intensity
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.metalFXView?.triggerRedraw()
+            }
+            .store(in: &cancellables)
+
+        PlayerController.shared.$isLetterboxed
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.metalFXView?.triggerRedraw()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func updateMetalFXVisibility(enabled: Bool) {
+        if enabled {
+            if metalFXView == nil, let mfx = MetalFXVideoView.make(frame: bounds) {
+                mfx.autoresizingMask = [.width, .height]
+                addSubview(mfx)
+                metalFXView = mfx
+            }
+            metalFXView?.frame = bounds
+            metalFXView?.isHidden = false
+            metalFXView?.isPaused = false
+            metalFXView?.triggerRedraw()
+        } else {
+            metalFXView?.isHidden = true
+            metalFXView?.isPaused = true
+        }
     }
 
     public override func layout() {
@@ -113,6 +157,7 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
         CATransaction.commit()
+        metalFXView?.frame = bounds
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
@@ -121,6 +166,7 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
         CATransaction.commit()
+        metalFXView?.frame = bounds
     }
 
     public override func setFrameOrigin(_ newOrigin: NSPoint) {
