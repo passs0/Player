@@ -182,16 +182,16 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
 
     private func resolveStreamAudioURL() -> URL? {
         if let formats = MediaCoordinator.shared.extractedOnlineInfo?.formats {
-            let audioOnly = formats.filter {
+            let hlsAudio = formats.filter {
                 ($0.vcodec == "none" || $0.vcodec == nil) &&
                 ($0.acodec != nil && $0.acodec != "none") &&
                 !($0.formatNote?.lowercased().contains("dubbed") ?? false) &&
-                $0.url != nil
+                ($0.url?.absoluteString.contains("manifest.googlevideo.com") == true || $0.url?.pathExtension.lowercased() == "m3u8")
             }
-            if let original = audioOnly.first(where: { ($0.formatNote?.lowercased().contains("original") ?? false) }) {
+            if let original = hlsAudio.first(where: { ($0.formatNote?.lowercased().contains("original") ?? false) }) {
                 return original.url
             }
-            if let bestAudio = audioOnly.max(by: { ($0.tbr ?? 0) < ($1.tbr ?? 0) }) {
+            if let bestAudio = hlsAudio.max(by: { ($0.tbr ?? 0) < ($1.tbr ?? 0) }) {
                 return bestAudio.url
             }
         }
@@ -252,6 +252,7 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         }
         args.append(contentsOf: [
             "-i", streamURL.isFileURL ? streamURL.path : streamURL.absoluteString,
+            "-map", "0:a:0?",
             "-vn",
             "-ac", "1",
             "-ar", "16000",
@@ -261,8 +262,20 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         proc.arguments = args
 
         let outPipe = Pipe()
+        let errPipe = Pipe()
         proc.standardOutput = outPipe
-        proc.standardError = FileHandle.nullDevice
+        proc.standardError = errPipe
+
+        errPipe.fileHandleForReading.readabilityHandler = { handle in
+            let errData = handle.availableData
+            if errData.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            if let msg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+                NSLog("⚠️ LiveCaption ffmpeg: %@", msg)
+            }
+        }
 
         guard let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true) else {
             return
