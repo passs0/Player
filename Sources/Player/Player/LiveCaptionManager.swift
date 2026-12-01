@@ -138,7 +138,7 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         }
 
         // 2. For HLS / online streams (e.g. YouTube), stream 16kHz mono PCM via ffmpeg in real time
-        guard let streamURL = MediaCoordinator.shared.activePlayableURL,
+        guard let streamURL = resolveStreamAudioURL(),
               let ffmpegPath = ToolLocator.shared.path(for: "ffmpeg") else {
             stop()
             PlayerController.shared.showHUD(message: "Live Captions Unavailable", iconName: "exclamationmark.triangle")
@@ -155,7 +155,7 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
             .sink { [weak self] playing in
                 guard let self, self.isEnabled, self.isUsingStreamReader else { return }
                 if playing {
-                    if let url = MediaCoordinator.shared.activePlayableURL,
+                    if let url = self.resolveStreamAudioURL(),
                        let ff = ToolLocator.shared.path(for: "ffmpeg") {
                         self.startStreamAudioReader(ffmpegPath: ff, streamURL: url, startTime: PlayerTimeState.shared.currentTime)
                     }
@@ -174,10 +174,28 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         guard isEnabled, isUsingStreamReader else { return }
         stopStreamAudioReader()
         if PlayerController.shared.isPlaying,
-           let url = MediaCoordinator.shared.activePlayableURL,
+           let url = resolveStreamAudioURL(),
            let ff = ToolLocator.shared.path(for: "ffmpeg") {
             startStreamAudioReader(ffmpegPath: ff, streamURL: url, startTime: targetSeconds)
         }
+    }
+
+    private func resolveStreamAudioURL() -> URL? {
+        if let formats = MediaCoordinator.shared.extractedOnlineInfo?.formats {
+            let audioOnly = formats.filter {
+                ($0.vcodec == "none" || $0.vcodec == nil) &&
+                ($0.acodec != nil && $0.acodec != "none") &&
+                !($0.formatNote?.lowercased().contains("dubbed") ?? false) &&
+                $0.url != nil
+            }
+            if let original = audioOnly.first(where: { ($0.formatNote?.lowercased().contains("original") ?? false) }) {
+                return original.url
+            }
+            if let bestAudio = audioOnly.max(by: { ($0.tbr ?? 0) < ($1.tbr ?? 0) }) {
+                return bestAudio.url
+            }
+        }
+        return MediaCoordinator.shared.activePlayableURL
     }
 
     public func stop() {
@@ -225,7 +243,8 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         var args = [
             "-v", "error",
             "-nostdin",
-            "-re"
+            "-re",
+            "-protocol_whitelist", "file,http,https,tcp,tls,crypto,data"
         ]
         let relativeStart = max(0, startTime - PlayerController.shared.streamTimeOffset)
         if relativeStart > 0.5 {
