@@ -83,9 +83,9 @@ public struct SettingsView: View {
                         Text("Sharpness")
                         Slider(value: $enhancer.intensity, in: 0.0...1.0, step: 0.05)
                         Text("\(Int((enhancer.intensity * 100).rounded()))%")
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .font(.callout.monospacedDigit())
                             .foregroundColor(.secondary)
-                            .frame(width: 38, alignment: .trailing)
+                            .frame(width: 40, alignment: .trailing)
                     }
                 }
 
@@ -142,7 +142,7 @@ public struct SettingsView: View {
                     Text("Subtitle Delay")
                     Spacer()
                     Text(subtitles.subtitleDelay == 0 ? "0.0s (In Sync)" : String(format: "%@%.1fs", subtitles.subtitleDelay > 0 ? "+" : "", subtitles.subtitleDelay))
-                        .font(.system(size: 13, weight: .medium, design: .monospaced))
+                        .font(.callout.monospacedDigit())
                         .foregroundColor(subtitles.subtitleDelay == 0 ? .secondary : .primary)
 
                     Button("-0.1s") {

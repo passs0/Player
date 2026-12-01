@@ -134,6 +134,13 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
             .store(in: &cancellables)
     }
 
+    public func teardown() {
+        cancellables.removeAll()
+        metalFXView?.isPaused = true
+        metalFXView?.isHidden = true
+        metalFXView?.resetFrameCache()
+    }
+
     private func updateMetalFXVisibility(enabled: Bool) {
         if enabled {
             if metalFXView == nil, let mfx = MetalFXVideoView.make(frame: bounds) {
@@ -366,6 +373,7 @@ public struct NativePlayerView: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ nsView: NativePlayerNSView, coordinator: ()) {
+        nsView.teardown()
         if let pip = nsView.pipController, pip.isPictureInPictureActive {
             pip.stopPictureInPicture()
         }
