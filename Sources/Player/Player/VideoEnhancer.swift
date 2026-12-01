@@ -11,10 +11,26 @@ public final class VideoEnhancer: ObservableObject {
     public static let shared = VideoEnhancer()
     private static let userDefaultsKey = "Player_VideoEnhancementMode"
     private static let autoSuperResKey = "Player_AutoSuperResolution"
+    private static let intensityKey = "Player_VideoEnhancementIntensity"
 
     @Published public var isAutomaticSuperResolutionEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isAutomaticSuperResolutionEnabled, forKey: Self.autoSuperResKey)
+            if let layer = activePlayerLayer {
+                applyCurrentMode(to: layer)
+            }
+        }
+    }
+
+    /// Adjustable sharpening/upscaling intensity from 0.1 (subtle) to 1.0 (maximum).
+    @Published public var intensity: Double {
+        didSet {
+            let clamped = max(0.1, min(1.0, intensity))
+            if abs(clamped - intensity) > 0.0001 {
+                intensity = clamped
+                return
+            }
+            UserDefaults.standard.set(intensity, forKey: Self.intensityKey)
             if let layer = activePlayerLayer {
                 applyCurrentMode(to: layer)
             }
@@ -78,6 +94,11 @@ public final class VideoEnhancer: ObservableObject {
     private init() {
         let isAuto = UserDefaults.standard.object(forKey: Self.autoSuperResKey) as? Bool ?? true
         self.isAutomaticSuperResolutionEnabled = isAuto
+        if let savedIntensity = UserDefaults.standard.object(forKey: Self.intensityKey) as? Double {
+            self.intensity = max(0.1, min(1.0, savedIntensity))
+        } else {
+            self.intensity = 0.55
+        }
 
         if let savedRaw = UserDefaults.standard.string(forKey: Self.userDefaultsKey),
            let savedMode = EnhancementMode(rawValue: savedRaw) {
@@ -111,14 +132,16 @@ public final class VideoEnhancer: ObservableObject {
 
     private func makeSpatialSuperResFilters() -> [CIFilter] {
         var filters: [CIFilter] = []
+        let lumSharpness = 0.20 + (intensity * 0.80)
+        let unsharpIntensity = 0.10 + (intensity * 0.65)
         if let filter = CIFilter(name: "CISharpenLuminance") {
-            filter.setValue(0.85, forKey: "inputSharpness")
-            filter.setValue(1.8, forKey: "inputRadius")
+            filter.setValue(lumSharpness, forKey: "inputSharpness")
+            filter.setValue(1.6, forKey: "inputRadius")
             filters.append(filter)
         }
         if let unsharp = CIFilter(name: "CIUnsharpMask") {
-            unsharp.setValue(0.60, forKey: "inputIntensity")
-            unsharp.setValue(0.90, forKey: "inputRadius")
+            unsharp.setValue(unsharpIntensity, forKey: "inputIntensity")
+            unsharp.setValue(0.85, forKey: "inputRadius")
             filters.append(unsharp)
         }
         return filters

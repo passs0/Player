@@ -65,6 +65,8 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
 
     private var stream: SCStream?
     private let audioQueue = DispatchQueue(label: "player.livecaptions.audio", qos: .userInitiated)
+    private let requestLock = NSLock()
+    private nonisolated(unsafe) var activeRequestForAudioQueue: SFSpeechAudioBufferRecognitionRequest?
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -112,14 +114,12 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
                 return
             }
 
-            let pid = ProcessInfo.processInfo.processIdentifier
-            let matchingApps = content.applications.filter { $0.processID == pid }
-            let filter: SCContentFilter
-            if !matchingApps.isEmpty {
-                filter = SCContentFilter(display: display, including: matchingApps, exceptingWindows: [])
-            } else {
-                filter = SCContentFilter(display: display, excludingWindows: [])
+            // Clear any active subtitle track so Live Captions take over the embedded subtitle overlay
+            if SubtitleManager.shared.selectedTrack != nil {
+                SubtitleManager.shared.selectTrack(nil)
             }
+
+            let filter = SCContentFilter(display: display, excludingWindows: [])
 
             let config = SCStreamConfiguration()
             config.capturesAudio = true
@@ -137,6 +137,9 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
             self.stream = scStream
             self.isEnabled = true
             startRecognitionSession()
+
+            SubtitleManager.shared.updateLiveCaptionText("Listening…")
+            scheduleClearTimer()
 
             let langName = Self.sourceLanguages.first(where: { $0.id == sourceLanguage })?.name ?? sourceLanguage
             PlayerController.shared.showHUD(message: "Live Captions: \(langName)", iconName: "waveform.and.mic")
@@ -157,6 +160,9 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
         clearTimer?.cancel()
         clearTimer = nil
 
+        requestLock.lock()
+        activeRequestForAudioQueue = nil
+        requestLock.unlock()
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest?.endAudio()
@@ -176,6 +182,9 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
     }
 
     private func restartRecognition() {
+        requestLock.lock()
+        activeRequestForAudioQueue = nil
+        requestLock.unlock()
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest?.endAudio()
@@ -201,6 +210,9 @@ public final class LiveCaptionManager: NSObject, ObservableObject {
             request.requiresOnDeviceRecognition = true
         }
         self.recognitionRequest = request
+        requestLock.lock()
+        activeRequestForAudioQueue = request
+        requestLock.unlock()
 
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor [weak self] in
@@ -323,9 +335,10 @@ extension LiveCaptionManager: SCStreamOutput, SCStreamDelegate {
     nonisolated public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio, sampleBuffer.isValid else { return }
         guard let pcmBuffer = Self.makePCMBuffer(from: sampleBuffer) else { return }
-        Task { @MainActor [weak self] in
-            self?.recognitionRequest?.append(pcmBuffer)
-        }
+        requestLock.lock()
+        let req = activeRequestForAudioQueue
+        requestLock.unlock()
+        req?.append(pcmBuffer)
     }
 
     nonisolated public func stream(_ stream: SCStream, didStopWithError error: Error) {

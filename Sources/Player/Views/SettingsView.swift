@@ -78,6 +78,17 @@ public struct SettingsView: View {
             Section("Video") {
                 Toggle("Hardware Super-Resolution (Apple MetalFX)", isOn: $enhancer.isAutomaticSuperResolutionEnabled)
 
+                if enhancer.isAutomaticSuperResolutionEnabled || enhancer.activeMode == .metalFX {
+                    HStack(spacing: 10) {
+                        Text("Sharpness")
+                        Slider(value: $enhancer.intensity, in: 0.1...1.0, step: 0.05)
+                        Text("\(Int((enhancer.intensity * 100).rounded()))%")
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+
                 Text("Automatically applies perceptual high-frequency spatial scaling on Retina displays for 720p and 1080p media.")
                     .font(.caption)
                     .foregroundColor(.secondary)
