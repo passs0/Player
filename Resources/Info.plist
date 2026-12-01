@@ -30,8 +30,6 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
-    <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Player uses Apple's on-device Speech Recognition to generate real-time live captions during playback.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

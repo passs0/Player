@@ -245,7 +245,6 @@ public final class PlayerController: ObservableObject {
         let relativeSec = max(0, rawRelativeSec)
         let cmTime = CMTime(seconds: relativeSec, preferredTimescale: 600)
         SubtitleManager.shared.handleUserSeek(to: targetSec)
-        LiveCaptionManager.shared.handleSeek(to: targetSec)
 
         // Prevent periodic time observer snapback during user seeking
         isSeeking = true
