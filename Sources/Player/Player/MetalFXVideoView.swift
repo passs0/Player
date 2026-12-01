@@ -57,7 +57,7 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
 
         self.delegate = self
         self.colorPixelFormat = .rgba16Float
-        self.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+        self.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         self.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         self.framebufferOnly = true
         self.autoResizeDrawable = true
@@ -66,7 +66,7 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
         self.enableSetNeedsDisplay = false
 
         if let metalLayer = self.layer as? CAMetalLayer {
-            metalLayer.wantsExtendedDynamicRangeContent = true
+            metalLayer.wantsExtendedDynamicRangeContent = false
             metalLayer.isOpaque = true
         }
 
@@ -302,9 +302,31 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
         }
 
         let transfer = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferTransferFunctionKey, nil) as? String
-        cachedIsHDR = transfer == (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
-            || transfer == (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
-            || transfer == (kCVImageBufferTransferFunction_Linear as String)
+        let isPQ = transfer == (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
+        let isHLG = transfer == (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
+        let isLinear = transfer == (kCVImageBufferTransferFunction_Linear as String)
+        cachedIsHDR = isPQ || isHLG || isLinear
+
+        let targetColorSpace: CGColorSpace?
+        if isPQ {
+            targetColorSpace = CGColorSpace(name: CGColorSpace.itur_2100_PQ)
+        } else if isHLG {
+            targetColorSpace = CGColorSpace(name: CGColorSpace.itur_2100_HLG)
+        } else if isLinear {
+            targetColorSpace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+        } else if let attachments = CVBufferCopyAttachments(pixelBuffer, .shouldPropagate) {
+            targetColorSpace = CVImageBufferCreateColorSpaceFromAttachments(attachments)?.takeRetainedValue()
+                ?? CGColorSpace(name: CGColorSpace.sRGB)
+        } else {
+            targetColorSpace = CGColorSpace(name: CGColorSpace.sRGB)
+        }
+
+        if let cs = targetColorSpace, self.colorspace !== cs {
+            self.colorspace = cs
+        }
+        if let metalLayer = self.layer as? CAMetalLayer, metalLayer.wantsExtendedDynamicRangeContent != cachedIsHDR {
+            metalLayer.wantsExtendedDynamicRangeContent = cachedIsHDR
+        }
 
         cachedCVTexture = wrapped
         cachedInputTexture = tex
