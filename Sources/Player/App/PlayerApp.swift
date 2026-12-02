@@ -77,6 +77,12 @@ struct PlayerCommands: Commands {
     @ObservedObject var playerController = PlayerController.shared
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                UpdateChecker.check(repo: "passs0/Player", appName: "Player")
+            }
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("Open Media File…") {
                 PlayerCommands.openFileDialog()
