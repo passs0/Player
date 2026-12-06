@@ -2,11 +2,12 @@ import SwiftUI
 import AppKit
 
 /// Apple QuickTime-style compact floating Movie Inspector palette (⌘I).
-/// Floats gracefully in the corner of the media canvas without blocking playback or tinting the video.
+/// Floats gracefully beside the media canvas with native unified corner radius and vibrancy.
 public struct MediaInspectorView: View {
     @ObservedObject var coordinator: MediaCoordinator
     @ObservedObject private var playerController = PlayerController.shared
     @ObservedObject private var metricsManager = LiveMetricsManager.shared
+    @ObservedObject private var timeState = PlayerTimeState.shared
     var onClose: (() -> Void)?
 
     public init(coordinator: MediaCoordinator, onClose: (() -> Void)? = nil) {
@@ -22,45 +23,46 @@ public struct MediaInspectorView: View {
                 subvalue: containerFormat
             )
 
-            if let viewport = viewportString {
-                inspectorRow(label: "Viewport:", value: viewport)
+            if let format = formatString {
+                inspectorRow(label: "Format:", value: format)
             }
 
-            if let resFPS = resolutionAndFPSString {
-                inspectorRow(label: "Resolution:", value: resFPS)
-            }
-
-            if let frames = framesString {
-                inspectorRow(label: "Frames:", value: frames)
-            }
-
-            if let codecs = codecsString {
-                inspectorRow(label: "Codecs:", value: codecs)
+            if let fps = fpsString {
+                inspectorRow(label: "FPS:", value: fps)
             }
 
             if let color = colorString {
                 inspectorRow(label: "Color:", value: color)
             }
 
-            if let audio = coordinator.probeResult?.primaryAudio,
-               let details = audio.audioDetailsString, !details.isEmpty {
-                inspectorRow(label: "Audio:", value: details)
+            if let audio = audioString {
+                inspectorRow(label: "Audio:", value: audio)
+            }
+
+            if let size = fileSizeString {
+                inspectorRow(label: "Data Size:", value: size)
             }
 
             if let bitrate = currentBitrate {
                 inspectorRow(label: "Data Rate:", value: bitrate)
             }
 
-            if let strategy = coordinator.activeStrategy {
-                inspectorRow(label: "Playback:", value: strategy.badgeLabel.capitalized)
+            if let duration = durationString {
+                inspectorRow(label: "Duration:", value: duration)
+            }
+
+            if metricsManager.liveMetrics.droppedFrames > 0 {
+                inspectorRow(label: "Dropped:", value: "\(metricsManager.liveMetrics.droppedFrames) frames")
             }
         }
         .monospacedDigit()
         .textSelection(.enabled)
         .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .frame(width: 296, alignment: .leading)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .frame(width: 304, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+        .background(InspectorVibrancyBackground().ignoresSafeArea())
         .task {
             while !Task.isCancelled {
                 await metricsManager.refresh(from: playerController.player.currentItem)
@@ -114,53 +116,64 @@ public struct MediaInspectorView: View {
         return nil
     }
 
-    private var viewportString: String? {
-        guard let win = WindowManager.shared.mainWindow ?? NSApp.mainWindow,
-              let size = win.contentView?.bounds.size,
-              size.width > 0 && size.height > 0 else {
-            return nil
-        }
-        let scale = Int(win.backingScaleFactor.rounded())
-        return "\(Int(size.width.rounded()))×\(Int(size.height.rounded())) (\(max(1, scale))×)"
-    }
-
     private var effectiveFPS: Double? {
         coordinator.probeResult?.primaryVideo?.fps ?? metricsManager.liveMetrics.fps
     }
 
-    private var resolutionAndFPSString: String? {
+    private var formatString: String? {
+        let vCodec = coordinator.probeResult?.primaryVideo?.codecName.uppercased() ?? metricsManager.liveMetrics.videoCodec
         let w = coordinator.probeResult?.primaryVideo?.width ?? metricsManager.liveMetrics.width
         let h = coordinator.probeResult?.primaryVideo?.height ?? metricsManager.liveMetrics.height
-        guard let width = w, let height = h, width > 0, height > 0 else {
+
+        var parts: [String] = []
+        if let vCodec, !vCodec.isEmpty {
+            parts.append(vCodec)
+        }
+        if let width = w, let height = h, width > 0, height > 0 {
+            parts.append("\(width) × \(height)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    private var fpsString: String? {
+        guard let fps = effectiveFPS, fps > 0 else { return nil }
+        return (fps - fps.rounded()).magnitude < 0.05
+            ? String(format: "%.0f fps", fps.rounded())
+            : String(format: "%.2f fps", fps)
+    }
+
+    private var audioString: String? {
+        if let details = coordinator.probeResult?.primaryAudio?.audioDetailsString, !details.isEmpty {
+            return details
+        }
+        if let aCodec = metricsManager.liveMetrics.audioCodec, !aCodec.isEmpty {
+            return aCodec
+        }
+        return nil
+    }
+
+    private var fileSizeString: String? {
+        guard case .local(let url) = coordinator.currentSource,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let bytes = attrs[.size] as? Int64, bytes > 0 else {
             return nil
         }
-        if let fps = effectiveFPS, fps > 0 {
-            let rounded = (fps - fps.rounded()).magnitude < 0.05
-                ? String(format: "%.0f fps", fps.rounded())
-                : String(format: "%.2f fps", fps)
-            return "\(width)×\(height) (\(rounded))"
-        }
-        return "\(width)×\(height)"
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    private var framesString: String? {
-        let w = coordinator.probeResult?.primaryVideo?.width ?? metricsManager.liveMetrics.width
-        guard w != nil else { return nil }
-        let dropped = metricsManager.liveMetrics.droppedFrames
-        if let fps = effectiveFPS, fps > 0 {
-            let approxTotal = max(dropped, Int((PlayerTimeState.shared.currentTime * fps).rounded()))
-            if approxTotal > 0 {
-                return "\(dropped) dropped of \(approxTotal)"
-            }
-        }
-        return "\(dropped) dropped"
+    private var durationString: String? {
+        guard timeState.duration > 0 else { return nil }
+        return "\(Self.formatClock(timeState.currentTime)) / \(Self.formatClock(timeState.duration))"
     }
 
-    private var codecsString: String? {
-        let vCodec = coordinator.probeResult?.primaryVideo?.codecName.uppercased() ?? metricsManager.liveMetrics.videoCodec
-        let aCodec = coordinator.probeResult?.primaryAudio?.codecName.uppercased() ?? metricsManager.liveMetrics.audioCodec
-        let parts = [vCodec, aCodec].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " / ")
+    private static func formatClock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        return h > 0
+            ? String(format: "%d:%02d:%02d", h, m, s)
+            : String(format: "%02d:%02d", m, s)
     }
 
     private var colorString: String? {
@@ -181,7 +194,19 @@ public struct MediaInspectorView: View {
     }
 }
 
-/// Manages the native QuickTime-style floating Movie Inspector utility panel (⌘I).
+private struct InspectorVibrancyBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+/// Manages the native QuickTime-style floating Movie Inspector panel (⌘I).
 @MainActor
 public final class InspectorPanelController: NSObject, NSWindowDelegate {
     public static let shared = InspectorPanelController()
@@ -203,13 +228,18 @@ public final class InspectorPanelController: NSObject, NSWindowDelegate {
     private func show(relativeTo parentWindow: NSWindow?) {
         if panel == nil {
             let p = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 296, height: 260),
-                styleMask: [.titled, .closable, .utilityWindow, .hudWindow, .nonactivatingPanel],
+                contentRect: NSRect(x: 0, y: 0, width: 304, height: 220),
+                styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
             )
             p.title = "Movie Inspector"
+            p.titlebarAppearsTransparent = true
             p.appearance = NSAppearance(named: .darkAqua)
+            p.backgroundColor = .clear
+            p.isOpaque = false
+            p.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            p.standardWindowButton(.zoomButton)?.isHidden = true
             p.isFloatingPanel = true
             p.hidesOnDeactivate = true
             p.isMovableByWindowBackground = true

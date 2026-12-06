@@ -70,29 +70,28 @@ public final class LiveMetricsManager: ObservableObject {
             }
             if let formats = try? await videoTrack.load(.formatDescriptions), let desc = formats.first {
                 let subType = CMFormatDescriptionGetMediaSubType(desc)
-                let fourCC = Self.fourCCString(subType)
-                if !fourCC.isEmpty {
-                    metrics.videoCodec = fourCC
+                let codec = Self.friendlyCodecName(Self.fourCCString(subType))
+                if !codec.isEmpty {
+                    metrics.videoCodec = codec
                 }
 
                 if let extensions = CMFormatDescriptionGetExtensions(desc) as? [String: Any] {
-                    var parts: [String] = []
-                    if let primaries = extensions[kCVImageBufferColorPrimariesKey as String] as? String,
-                       let short = Self.shortColorName(primaries) {
-                        parts.append(short)
-                    }
-                    if let transfer = extensions[kCVImageBufferTransferFunctionKey as String] as? String,
-                       let short = Self.shortColorName(transfer) {
-                        parts.append(short)
-                    }
-                    if let matrix = extensions[kCVImageBufferYCbCrMatrixKey as String] as? String,
-                       let short = Self.shortColorName(matrix) {
-                        parts.append(short)
-                    }
-                    if !parts.isEmpty {
-                        metrics.colorInfo = parts.joined(separator: " / ")
-                    }
+                    metrics.colorInfo = Self.friendlyColorSpace(from: extensions)
                 }
+            }
+        }
+
+        // Fallback for HLS / adaptive streams where AVAssetTrack metadata isn't exposed directly
+        if metrics.width == nil || metrics.height == nil {
+            let pSize = item.presentationSize
+            if pSize.width > 0 && pSize.height > 0 {
+                metrics.width = Int(pSize.width.rounded())
+                metrics.height = Int(pSize.height.rounded())
+            }
+        }
+        if metrics.fps == nil {
+            if let liveFPS = item.tracks.first(where: { $0.assetTrack?.mediaType == .video })?.currentVideoFrameRate, liveFPS > 0 {
+                metrics.fps = Double(liveFPS)
             }
         }
 
@@ -100,9 +99,9 @@ public final class LiveMetricsManager: ObservableObject {
            let formats = try? await audioTrack.load(.formatDescriptions),
            let desc = formats.first {
             let subType = CMFormatDescriptionGetMediaSubType(desc)
-            let fourCC = Self.fourCCString(subType)
-            if !fourCC.isEmpty {
-                metrics.audioCodec = fourCC
+            let codec = Self.friendlyCodecName(Self.fourCCString(subType))
+            if !codec.isEmpty {
+                metrics.audioCodec = codec
             }
         }
 
@@ -110,6 +109,8 @@ public final class LiveMetricsManager: ObservableObject {
             metrics.droppedFrames = max(0, lastEvent.numberOfDroppedVideoFrames)
             if lastEvent.indicatedBitrate > 0 {
                 metrics.indicatedBitrate = lastEvent.indicatedBitrate
+            } else if lastEvent.observedBitrate > 0 {
+                metrics.indicatedBitrate = lastEvent.observedBitrate
             }
         }
 
@@ -131,14 +132,46 @@ public final class LiveMetricsManager: ObservableObject {
             .trimmingCharacters(in: .whitespaces)
     }
 
-    private static func shortColorName(_ raw: String?) -> String? {
-        guard let raw = raw, !raw.isEmpty else { return nil }
-        if raw.contains("ITU_R_709") { return "bt709" }
-        if raw.contains("ITU_R_2020") { return "bt2020" }
-        if raw.contains("SMPTE_ST_2084") || raw.contains("PQ") { return "pq" }
-        if raw.contains("HLG") { return "hlg" }
-        if raw.contains("P3_D65") { return "p3" }
-        if raw.contains("ITU_R_601") || raw.contains("SMPTE_C") { return "bt601" }
-        return raw.replacingOccurrences(of: "CVImageBuffer", with: "")
+    private static func friendlyCodecName(_ fourCC: String) -> String {
+        switch fourCC.lowercased() {
+        case "avc1", "avc3": return "H.264"
+        case "hvc1", "hev1": return "HEVC"
+        case "vp09", "vp9":  return "VP9"
+        case "av01":         return "AV1"
+        case "apch", "apcn", "apcs", "apco", "ap4h", "ap4x": return "Apple ProRes"
+        case "mp4a", "aac":  return "AAC"
+        case "ec-3":         return "Dolby Digital Plus"
+        case "ac-3":         return "Dolby Digital"
+        case "alac":         return "Apple Lossless"
+        case "flac":         return "FLAC"
+        case "opus":         return "Opus"
+        case "lpcm":         return "Linear PCM"
+        default:             return fourCC.uppercased()
+        }
+    }
+
+    private static func friendlyColorSpace(from extensions: [String: Any]) -> String? {
+        let primaries = extensions[kCVImageBufferColorPrimariesKey as String] as? String ?? ""
+        let transfer = extensions[kCVImageBufferTransferFunctionKey as String] as? String ?? ""
+
+        if transfer.contains("SMPTE_ST_2084") || transfer.contains("PQ") {
+            return "Rec. 2020 (HDR10)"
+        }
+        if transfer.contains("HLG") {
+            return "Rec. 2020 (HLG)"
+        }
+        if primaries.contains("P3_D65") {
+            return "Display P3"
+        }
+        if primaries.contains("ITU_R_2020") {
+            return "Rec. 2020"
+        }
+        if primaries.contains("ITU_R_709") {
+            return "Rec. 709 (SDR)"
+        }
+        if primaries.contains("ITU_R_601") || primaries.contains("SMPTE_C") {
+            return "Rec. 601 (SD)"
+        }
+        return nil
     }
 }
