@@ -74,6 +74,14 @@ public struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
 /// Fast WebVTT, SRT, ASS/SSA, and LRC parser converting raw subtitle text into timestamped cues with semantic positioning.
 public enum SubtitleParser {
+    private static let lrcRegex = try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]"#)
+    private static let timestampRegex = try? NSRegularExpression(
+        pattern: #"(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,4})\s*-->\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,4})"#
+    )
+    private static let posRegex = try? NSRegularExpression(pattern: #"\\pos\(\s*[\d.]+\s*,\s*([\d.]+)\s*\)"#)
+    private static let assRegex = try? NSRegularExpression(pattern: #"\{[^}]+\}"#)
+    private static let tagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
+
     public static func parse(_ raw: String) -> [SubtitleCue] {
         var clean = raw
         if clean.hasPrefix("\u{FEFF}") {
@@ -99,7 +107,7 @@ public enum SubtitleParser {
     public static func parseLRC(_ raw: String) -> [SubtitleCue] {
         var rawCues: [(time: Double, text: String)] = []
         let lines = raw.components(separatedBy: .newlines)
-        let regex = try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]"#)
+        let regex = Self.lrcRegex
 
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,9 +279,7 @@ public enum SubtitleParser {
         var currentPosition: SubtitlePosition = .bottom
         var currentTextLines: [String] = []
 
-        let timestampRegex = try? NSRegularExpression(
-            pattern: #"(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,4})\s*-->\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,4})"#
-        )
+        let timestampRegex = Self.timestampRegex
 
         func commitCue() {
             if let start = currentStart, let end = currentEnd, !currentTextLines.isEmpty {
@@ -397,7 +403,7 @@ public enum SubtitleParser {
         }
 
         // Check explicit \pos(x, y) if present (supports integer and decimal coordinates)
-        if let posRegex = try? NSRegularExpression(pattern: #"\\pos\(\s*[\d.]+\s*,\s*([\d.]+)\s*\)"#) {
+        if let posRegex = Self.posRegex {
             if let match = posRegex.firstMatch(in: result, range: NSRange(location: 0, length: result.utf16.count)),
                match.numberOfRanges > 1,
                let r = Range(match.range(at: 1), in: result),
@@ -420,7 +426,7 @@ public enum SubtitleParser {
         }
 
         // 2. Strip all ASS style override tags ({...}): font, size, color, alpha, karaoke, bold, italic, borders, etc.
-        if let assRegex = try? NSRegularExpression(pattern: #"\{[^}]+\}"#) {
+        if let assRegex = Self.assRegex {
             result = assRegex.stringByReplacingMatches(
                 in: result,
                 options: [],
@@ -433,7 +439,7 @@ public enum SubtitleParser {
         result = result.replacingOccurrences(of: "\\h", with: " ")
 
         // 3. Strip XML/HTML tags
-        if let tagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#) {
+        if let tagRegex = Self.tagRegex {
             result = tagRegex.stringByReplacingMatches(
                 in: result,
                 options: [],

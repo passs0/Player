@@ -15,101 +15,64 @@ public struct MediaInspectorView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            // 1. Source / Format
-                inspectorRow(
-                    label: "Source",
-                    value: sourceName,
-                    subvalue: containerFormat
-                )
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 6) {
+            inspectorRow(
+                label: "Source:",
+                value: sourceName,
+                subvalue: containerFormat
+            )
 
-                // 2. Viewport
-                if let viewport = viewportString {
-                    inspectorRow(
-                        label: "Viewport",
-                        value: viewport,
-                        subvalue: nil
-                    )
-                }
+            if let viewport = viewportString {
+                inspectorRow(label: "Viewport:", value: viewport)
+            }
 
-                // 3. Resolution & FPS (Works for both local files & online streams)
-                if let resFPS = resolutionAndFPSString {
-                    inspectorRow(
-                        label: "Resolution",
-                        value: resFPS,
-                        subvalue: nil
-                    )
-                }
+            if let resFPS = resolutionAndFPSString {
+                inspectorRow(label: "Resolution:", value: resFPS)
+            }
 
-                // 4. Frames (Dropped / Total)
-                if let frames = framesString {
-                    inspectorRow(
-                        label: "Frames",
-                        value: frames,
-                        subvalue: nil
-                    )
-                }
+            if let frames = framesString {
+                inspectorRow(label: "Frames:", value: frames)
+            }
 
-                // 5. Codecs
-                if let codecs = codecsString {
-                    inspectorRow(
-                        label: "Codecs",
-                        value: codecs,
-                        subvalue: nil
-                    )
-                }
+            if let codecs = codecsString {
+                inspectorRow(label: "Codecs:", value: codecs)
+            }
 
-                // 6. Color Space
-                if let color = colorString {
-                    inspectorRow(
-                        label: "Color",
-                        value: color,
-                        subvalue: nil
-                    )
-                }
+            if let color = colorString {
+                inspectorRow(label: "Color:", value: color)
+            }
 
-                // 7. Audio Details
-                if let audio = coordinator.probeResult?.primaryAudio,
-                   let details = audio.audioDetailsString, !details.isEmpty {
-                    inspectorRow(
-                        label: "Audio",
-                        value: details,
-                        subvalue: nil
-                    )
-                }
+            if let audio = coordinator.probeResult?.primaryAudio,
+               let details = audio.audioDetailsString, !details.isEmpty {
+                inspectorRow(label: "Audio:", value: details)
+            }
 
-                // 8. Data Rate / Bitrate
-                if let bitrate = currentBitrate {
-                    inspectorRow(
-                        label: "Data Rate",
-                        value: bitrate,
-                        subvalue: nil
-                    )
-                }
+            if let bitrate = currentBitrate {
+                inspectorRow(label: "Data Rate:", value: bitrate)
+            }
 
-                // 9. Playback Strategy
-                if let strategy = coordinator.activeStrategy {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Engine")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.55))
-                            .frame(width: 68, alignment: .leading)
+            if let strategy = coordinator.activeStrategy {
+                GridRow {
+                    Text("Engine:")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(.trailing)
 
-                        Text(strategy.badgeLabel)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.accentColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Color.accentColor.opacity(0.18))
-                            .cornerRadius(4)
-
-                        Spacer()
-                    }
+                    Text(strategy.badgeLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .gridColumnAlignment(.leading)
                 }
             }
-            .padding(14)
-            .frame(width: 296)
-            .task {
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(width: 312, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .task {
             while !Task.isCancelled {
                 await metricsManager.refresh(from: playerController.player.currentItem)
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -117,29 +80,31 @@ public struct MediaInspectorView: View {
         }
     }
 
-    private func inspectorRow(label: String, value: String, subvalue: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+    private func inspectorRow(label: String, value: String, subvalue: String? = nil) -> some View {
+        GridRow {
             Text(label)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(.white.opacity(0.55))
-                .frame(width: 68, alignment: .leading)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .gridColumnAlignment(.trailing)
 
-            VStack(alignment: .leading, spacing: 1.5) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(value)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(.white)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(value)
 
                 if let sub = subvalue, !sub.isEmpty {
                     Text(sub)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.70))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .textSelection(.enabled)
                 }
             }
-
-            Spacer()
+            .gridColumnAlignment(.leading)
         }
     }
 
@@ -261,20 +226,35 @@ public final class InspectorPanelController: NSObject, NSWindowDelegate {
             p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             p.isReleasedWhenClosed = false
             p.delegate = self
-            p.contentViewController = NSHostingController(
+            let hosting = NSHostingController(
                 rootView: MediaInspectorView(coordinator: MediaCoordinator.shared)
-                    .preferredColorScheme(.dark)
             )
-            if let parent = parentWindow {
-                let targetX = parent.frame.maxX + 12
-                let targetY = parent.frame.maxY - p.frame.height
-                p.setFrameOrigin(NSPoint(x: targetX, y: targetY))
-            } else {
-                p.center()
-            }
+            hosting.sizingOptions = [.preferredContentSize]
+            p.contentViewController = hosting
+            p.layoutIfNeeded()
+            position(p, relativeTo: parentWindow)
             self.panel = p
+        } else if let panel, !panel.isVisible {
+            position(panel, relativeTo: parentWindow)
         }
         panel?.orderFront(nil)
+    }
+
+    private func position(_ panel: NSPanel, relativeTo parentWindow: NSWindow?) {
+        guard let parent = parentWindow else {
+            panel.center()
+            return
+        }
+        let panelSize = panel.frame.size
+        let visible = (parent.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var targetX = parent.frame.maxX + 12
+        if targetX + panelSize.width > visible.maxX {
+            targetX = parent.frame.minX - panelSize.width - 12
+        }
+        targetX = min(max(targetX, visible.minX), visible.maxX - panelSize.width)
+        let targetY = min(max(parent.frame.maxY - panelSize.height, visible.minY), visible.maxY - panelSize.height)
+        panel.setFrameOrigin(NSPoint(x: targetX, y: targetY))
     }
 
     public func windowWillClose(_ notification: Notification) {
