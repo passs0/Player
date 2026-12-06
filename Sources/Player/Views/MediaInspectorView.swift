@@ -52,25 +52,14 @@ public struct MediaInspectorView: View {
             }
 
             if let strategy = coordinator.activeStrategy {
-                GridRow {
-                    Text("Engine:")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .gridColumnAlignment(.trailing)
-
-                    Text(strategy.badgeLabel)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .gridColumnAlignment(.leading)
-                }
+                inspectorRow(label: "Playback:", value: strategy.badgeLabel.capitalized)
             }
         }
-        .padding(.horizontal, 16)
+        .monospacedDigit()
+        .textSelection(.enabled)
+        .padding(.horizontal, 18)
         .padding(.vertical, 14)
-        .frame(width: 312, alignment: .leading)
+        .frame(width: 296, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .task {
             while !Task.isCancelled {
@@ -215,13 +204,15 @@ public final class InspectorPanelController: NSObject, NSWindowDelegate {
         if panel == nil {
             let p = NSPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 296, height: 260),
-                styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
+                styleMask: [.titled, .closable, .utilityWindow, .hudWindow, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
             )
             p.title = "Movie Inspector"
+            p.appearance = NSAppearance(named: .darkAqua)
             p.isFloatingPanel = true
             p.hidesOnDeactivate = true
+            p.isMovableByWindowBackground = true
             p.level = .floating
             p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             p.isReleasedWhenClosed = false
