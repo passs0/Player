@@ -270,19 +270,19 @@ public struct SubtitleSearchSheet: View {
 
                     if let err = loginError {
                         Text(err)
-                            .font(.system(size: 11))
-                            .foregroundColor(.red)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
                     } else {
                         Text("Free OpenSubtitles accounts receive 20 downloads per 24 hours.")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
         }
         .padding(12)
         .background(Color.secondary.opacity(0.08))
-        .cornerRadius(8)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     // MARK: - Content Area
