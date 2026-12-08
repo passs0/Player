@@ -148,6 +148,8 @@ public struct SubtitleSearchSheet: View {
                                 .foregroundColor(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .help("Clear search")
+                        .accessibilityLabel("Clear search")
                     }
                 }
                 .padding(.horizontal, 10)
@@ -159,13 +161,14 @@ public struct SubtitleSearchSheet: View {
                 )
 
                 // Language picker
-                Picker("", selection: $selectedLanguage) {
+                Picker("Language", selection: $selectedLanguage) {
                     ForEach(supportedLanguages, id: \.code) { item in
                         Text("\(item.flag) \(item.name)").tag(item.code)
                     }
                 }
+                .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(width: 175)
+                .frame(minWidth: 150)
                 .onChange(of: selectedLanguage) { newLanguage in
                     service.preferredLanguage = newLanguage
                     performSearch()
@@ -174,6 +177,7 @@ public struct SubtitleSearchSheet: View {
                 Button("Search") {
                     performSearch()
                 }
+                .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
                 .disabled(isSearching || (searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && computedMovieHash == nil))
@@ -246,6 +250,11 @@ public struct SubtitleSearchSheet: View {
                         SecureField("Password", text: $inputPassword)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 160)
+                            .onSubmit {
+                                if !isLoggingIn && !inputUsername.isEmpty && !inputPassword.isEmpty {
+                                    loginUser()
+                                }
+                            }
 
                         Button(isLoggingIn ? "Logging in..." : "Log In") {
                             loginUser()
@@ -407,11 +416,12 @@ public struct SubtitleSearchSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(downloadingFileId != nil)
             }
         }
         .padding(10)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(item.isExactHashMatch ? Color.green.opacity(0.08) : Color.secondary.opacity(0.06))
         )
         .overlay(

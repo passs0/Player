@@ -109,13 +109,14 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         PlayerController.shared.activePlayerNSView = self
         VideoEnhancer.shared.register(playerLayer: playerLayer)
 
-        Publishers.CombineLatest(
+        Publishers.CombineLatest3(
             VideoEnhancer.shared.$isMetalFXActive,
-            PlayerController.shared.$isPictureInPictureActive
+            PlayerController.shared.$isPictureInPictureActive,
+            PlayerController.shared.$isPlaying
         )
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] isMetalFX, isPiP in
-            self?.updateMetalFXVisibility(enabled: isMetalFX && !isPiP)
+        .sink { [weak self] isMetalFX, isPiP, isPlaying in
+            self?.updateMetalFXVisibility(enabled: isMetalFX && !isPiP, isPlaying: isPlaying)
         }
         .store(in: &cancellables)
 
@@ -141,7 +142,7 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         metalFXView?.resetFrameCache()
     }
 
-    private func updateMetalFXVisibility(enabled: Bool) {
+    private func updateMetalFXVisibility(enabled: Bool, isPlaying: Bool) {
         if enabled {
             if metalFXView == nil, let mfx = MetalFXVideoView.make(frame: bounds) {
                 mfx.autoresizingMask = [.width, .height]
@@ -150,7 +151,7 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
             }
             metalFXView?.frame = bounds
             metalFXView?.isHidden = false
-            metalFXView?.isPaused = false
+            metalFXView?.isPaused = !isPlaying
             metalFXView?.triggerRedraw()
         } else {
             metalFXView?.isHidden = true

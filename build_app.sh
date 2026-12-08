@@ -32,6 +32,7 @@ swiftc \
     -sdk "$SDK_PATH" \
     -module-cache-path "$MODULE_CACHE" \
     -Osize \
+    -whole-module-optimization \
     -Xlinker -dead_strip \
     "${SWIFT_FILES[@]}" \
     -o "$MACOS_DIR/$APP_NAME"
@@ -53,6 +54,7 @@ if [ -d "assets/Player.icon" ]; then
             --platform macosx \
             --minimum-deployment-target 13.0 \
             --app-icon Player \
+            --compress-pngs \
             --enable-on-demand-resources NO \
             --development-region en \
             --target-device mac \

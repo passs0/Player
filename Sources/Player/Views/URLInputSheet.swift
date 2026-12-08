@@ -7,6 +7,8 @@ public struct URLInputSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var inputURLString = ""
+    @State private var validationError: String?
+    @FocusState private var isURLFocused: Bool
 
     public var body: some View {
         VStack(spacing: 20) {
@@ -28,21 +30,33 @@ public struct URLInputSheet: View {
             }
 
             // Input field
-            HStack(spacing: 8) {
-                TextField("https://...", text: $inputURLString)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.large)
-                    .onSubmit {
-                        submitURL()
-                    }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    TextField("https://...", text: $inputURLString)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.large)
+                        .focused($isURLFocused)
+                        .onChange(of: inputURLString) { _ in
+                            validationError = nil
+                        }
+                        .onSubmit {
+                            submitURL()
+                        }
 
-                if let clipboard = NSPasteboard.general.string(forType: .string),
-                   (clipboard.hasPrefix("http://") || clipboard.hasPrefix("https://") || clipboard.hasPrefix("rtmp://")),
-                   inputURLString.isEmpty {
-                    Button("Paste") {
-                        inputURLString = clipboard.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let clipboard = NSPasteboard.general.string(forType: .string),
+                       (clipboard.hasPrefix("http://") || clipboard.hasPrefix("https://") || clipboard.hasPrefix("rtmp://")),
+                       inputURLString.isEmpty {
+                        Button("Paste") {
+                            inputURLString = clipboard.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                        .controlSize(.large)
                     }
-                    .controlSize(.large)
+                }
+
+                if let validationError {
+                    Text(validationError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
             }
 
@@ -72,6 +86,7 @@ public struct URLInputSheet: View {
                (clipboard.hasPrefix("http://") || clipboard.hasPrefix("https://")) {
                 inputURLString = clipboard
             }
+            isURLFocused = true
         }
     }
 
@@ -82,9 +97,19 @@ public struct URLInputSheet: View {
         if trimmed.hasPrefix("/") || trimmed.hasPrefix("file://") {
             let clean = trimmed.replacingOccurrences(of: "file://", with: "")
             coordinator.openLocalFile(url: URL(fileURLWithPath: clean))
-        } else {
-            coordinator.openOnlineURL(string: trimmed)
+            dismiss()
+            return
         }
+
+        guard let parsed = URL(string: trimmed),
+              let scheme = parsed.scheme?.lowercased(),
+              ["http", "https", "rtmp", "rtsp"].contains(scheme),
+              parsed.host != nil else {
+            validationError = "Enter a valid http://, https://, or file path."
+            return
+        }
+
+        coordinator.openOnlineURL(string: trimmed)
         dismiss()
     }
 }

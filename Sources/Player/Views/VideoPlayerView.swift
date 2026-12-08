@@ -967,6 +967,8 @@ public struct VideoPlayerView: View {
                             .padding(4)
                     }
                     .buttonStyle(.plain)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)

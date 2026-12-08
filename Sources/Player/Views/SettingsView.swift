@@ -85,7 +85,7 @@ public struct SettingsView: View {
                         Text("\(Int((enhancer.intensity * 100).rounded()))%")
                             .font(.callout.monospacedDigit())
                             .foregroundColor(.secondary)
-                            .frame(width: 40, alignment: .trailing)
+                            .frame(minWidth: 40, alignment: .trailing)
                     }
                 }
 

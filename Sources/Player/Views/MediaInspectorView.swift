@@ -63,7 +63,8 @@ public struct MediaInspectorView: View {
         .frame(width: 304, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(InspectorVibrancyBackground().ignoresSafeArea())
-        .task {
+        .task(id: coordinator.isInspectorPresented) {
+            guard coordinator.isInspectorPresented else { return }
             while !Task.isCancelled {
                 await metricsManager.refresh(from: playerController.player.currentItem)
                 try? await Task.sleep(nanoseconds: 1_000_000_000)

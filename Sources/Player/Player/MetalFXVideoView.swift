@@ -80,6 +80,9 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
 
     public func triggerRedraw() {
         needsRedraw = true
+        if isPaused && !isHidden {
+            draw()
+        }
     }
 
     public func resetFrameCache() {
