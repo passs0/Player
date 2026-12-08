@@ -175,11 +175,11 @@ public struct SettingsView: View {
                     if openSubtitles.isLoggedIn {
                         Text("Logged in as \(openSubtitles.username ?? "User")")
                             .foregroundColor(.green)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                     } else {
                         Text("Free Guest Mode")
                             .foregroundColor(.secondary)
-                            .font(.system(size: 12))
+                            .font(.subheadline)
                     }
                 }
 
@@ -230,7 +230,7 @@ public struct SettingsView: View {
     private func engineStatusRow(name: String, tool: String) -> some View {
         HStack {
             Text(name)
-                .font(.system(size: 13, weight: .medium))
+                .font(.callout.weight(.medium))
 
             Spacer()
 
@@ -238,18 +238,18 @@ public struct SettingsView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundColor(.green)
-                        .font(.system(size: 12))
+                        .font(.subheadline)
                     Text(path.contains("Application Support") ? "Managed" : "System")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.caption.weight(.medium))
                         .foregroundColor(.secondary)
                 }
             } else {
                 HStack(spacing: 4) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .foregroundColor(.orange)
-                        .font(.system(size: 12))
+                        .font(.subheadline)
                     Text("Missing")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.caption.weight(.medium))
                         .foregroundColor(.orange)
                 }
             }

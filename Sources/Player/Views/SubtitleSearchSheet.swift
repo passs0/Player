@@ -113,15 +113,14 @@ public struct SubtitleSearchSheet: View {
                     Image(systemName: service.isLoggedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
                         .foregroundColor(service.isLoggedIn ? .green : .secondary)
                     Text(service.isLoggedIn ? (service.username ?? "Account") : "Account")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                     Image(systemName: showAccountSettings ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Color.secondary.opacity(0.12))
-                .cornerRadius(14)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
             }
             .buttonStyle(.plain)
             .help("Manage OpenSubtitles account and API credentials")
@@ -153,10 +152,9 @@ public struct SubtitleSearchSheet: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(8)
+                .background(Color(NSColor.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
                 )
 
@@ -323,44 +321,41 @@ public struct SubtitleSearchSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(item.releaseName)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.callout.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
 
                     if item.isExactHashMatch {
                         Text("Exact Match")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.caption2.bold())
                             .foregroundColor(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.green)
-                            .cornerRadius(4)
+                            .background(Color.green, in: Capsule())
                     }
 
                     if item.hearingImpaired {
                         Text("SDH")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.caption2.weight(.medium))
                             .foregroundColor(.primary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.15))
-                            .cornerRadius(4)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
                     }
 
                     if item.isHD {
                         Text("HD")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.caption2.bold())
                             .foregroundColor(.accentColor)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Color.accentColor.opacity(0.15))
-                            .cornerRadius(4)
+                            .background(Color.accentColor.opacity(0.15), in: Capsule())
                     }
                 }
 
                 HStack(spacing: 12) {
                     Text(item.languageName)
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundColor(.secondary)
 
                     if item.downloadCount > 0 {
