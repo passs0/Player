@@ -454,7 +454,6 @@ public struct VideoPlayerView: View {
                         }
                     ),
                     in: 0.0...1.0,
-                    trackFillColor: .white,
                     onEditingChanged: { _ in registerUserActivity() }
                 )
                 .frame(width: 50, height: 22)
@@ -805,8 +804,7 @@ public struct VideoPlayerView: View {
                         playerController.volume = Float(newVal)
                     }
                 ),
-                in: 0.0...1.0,
-                trackFillColor: .white
+                in: 0.0...1.0
             )
             .frame(width: 80 - 16 * compactProgress, height: 16)
             .accessibilityLabel("Volume")
@@ -1230,7 +1228,6 @@ private struct TimelineScrubberBar: View {
                     }
                 ),
                 in: 0.0...max(timeState.duration, 1.0),
-                trackFillColor: .white,
                 onEditingChanged: { editing in
                     if editing {
                         scrubTime = timeState.currentTime

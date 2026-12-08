@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var keyMonitor: Any?
+    private var notificationObservers: [NSObjectProtocol] = []
     private var isCleaningMenus = false
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
@@ -27,7 +28,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.cleanupDuplicateMenus()
         }
 
-        NotificationCenter.default.addObserver(
+        notificationObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification,
             object: nil,
             queue: .main
@@ -35,9 +36,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [weak self] in
                 self?.cleanupDuplicateMenus()
             }
-        }
+        })
 
-        NotificationCenter.default.addObserver(
+        notificationObservers.append(NotificationCenter.default.addObserver(
             forName: NSMenu.didAddItemNotification,
             object: nil,
             queue: .main
@@ -48,7 +49,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.cleanupDuplicateMenus()
                 }
             }
-        }
+        })
 
         // Handle file passed via CLI arguments if any
         let args = CommandLine.arguments.dropFirst().filter { !$0.starts(with: "-") }
@@ -363,6 +364,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func performShutdown() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        for obs in notificationObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        notificationObservers.removeAll()
         PlayerController.shared.shutdownOnQuit()
         SleepPreventionManager.shared.setSleepDisabled(false)
         SubtitleManager.shared.reset()

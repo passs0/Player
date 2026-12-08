@@ -541,12 +541,16 @@ public final class PlayerController: ObservableObject {
         return .up
     }
 
-    private nonisolated static func saveScreenshotData(_ data: Data, isHDR: Bool) -> (url: URL, isHDR: Bool, folderName: String)? {
-        let fm = FileManager.default
+    private nonisolated static let screenshotDateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        let baseName = "Player Screenshot \(df.string(from: Date()))"
+        return df
+    }()
+
+    private nonisolated static func saveScreenshotData(_ data: Data, isHDR: Bool) -> (url: URL, isHDR: Bool, folderName: String)? {
+        let fm = FileManager.default
+        let baseName = "Player Screenshot \(screenshotDateFormatter.string(from: Date()))"
 
         let candidates: [(FileManager.SearchPathDirectory, String)] = [
             (.desktopDirectory, "Desktop"),

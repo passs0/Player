@@ -7,13 +7,13 @@ import AppKit
 public struct NativeSlider: NSViewRepresentable {
     @Binding public var value: Double
     public var range: ClosedRange<Double> = 0.0...1.0
-    public var trackFillColor: NSColor = .white
+    public var trackFillColor: NSColor = .controlAccentColor
     public var onEditingChanged: ((Bool) -> Void)?
 
     public init(
         value: Binding<Double>,
         in range: ClosedRange<Double> = 0.0...1.0,
-        trackFillColor: NSColor = .white,
+        trackFillColor: NSColor = .controlAccentColor,
         onEditingChanged: ((Bool) -> Void)? = nil
     ) {
         self._value = value
