@@ -17,7 +17,7 @@ permissions:
 jobs:
   build:
     name: Build & Package macOS DMG
-    runs-on: macos-latest
+    runs-on: xcode-27
 
     steps:
       - name: Checkout Repository
@@ -25,15 +25,11 @@ jobs:
 
       - name: Select Xcode with Icon Composer asset support
         run: |
-          for xcode_path in \
-            "/Applications/Xcode_26.6.app" \
-            "/Applications/Xcode.app"; do
-            if [ -d "$xcode_path" ]; then
-              echo "Selecting $xcode_path"
-              sudo xcode-select -s "$xcode_path"
-              break
-            fi
-          done
+          XCODE_APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XCODE_APP" ]; then
+            echo "Selecting $XCODE_APP"
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
           XCODE_VERSION="$(xcodebuild -version | awk '/^Xcode / { print $2; exit }')"
           XCODE_MAJOR="${XCODE_VERSION%%.*}"
           if [ -z "$XCODE_MAJOR" ] || [ "$XCODE_MAJOR" -lt 26 ]; then
