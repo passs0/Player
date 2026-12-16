@@ -24,7 +24,7 @@
 
 - **Zero-overhead native path:** Plays `.mp4` and `.mov` directly with `AVPlayer` at ~0% CPU, and remuxes `.mkv`/`.webm` to local HLS in `< 100ms` without re-encoding video.
 - **Hardware transcode & streams:** Uses Apple VideoToolbox for VP9/AV1 and bridges web URLs via `yt-dlp` + `ffmpeg` (auto-managed in user space with no Homebrew required).
-- **CoreImage GPU filters:** Real-time GPU sharpening, contrast enhancement, and noise reduction.
+- **AI upscaling & GPU filters:** Real-time Apple MetalFX Spatial Super-Resolution, VideoToolbox AI Video Super-Resolution (temporal and low-latency on macOS 26+), plus CoreImage sharpening and noise reduction.
 - **Subtitles & audio:** Built-in OpenSubtitles.com search (`⌥⌘S`) with `MovieHash` matching, delay controls (`G` / `H`), sidecar `.srt`/`.ass`/`.vtt` discovery, 5.1/7.1 surround, Dolby Atmos, and lossless `.flac`/`.alac` playback with cover art.
 
 ## How it compares
@@ -36,7 +36,7 @@
 | **Native `AVPlayer` path** | Yes | Yes | No (`mpv`) | No (`libvlc`) | Custom Metal |
 | **MKV / WebM / VP9 / AV1** | Yes (via `ffmpeg`) | No | Yes | Yes | Yes |
 | **Web URLs (`yt-dlp`)** | Built-in | No | Built-in | Limited | No |
-| **CoreImage GPU sharpening** | Yes | No | Custom shaders | Basic | Custom |
+| **AI upscaling & GPU filters** | MetalFX + VideoToolbox AI | No | Custom shaders | Basic | Custom |
 | **OpenSubtitles search** | Built-in (`MovieHash`) | No | Plugin / built-in | Extension | Built-in |
 | **SMB / Plex / Jellyfin library** | No | No | No | Yes | Yes |
 | **Playlists & video editing** | No | Trim / Split | Playlists | Playlists | Library |

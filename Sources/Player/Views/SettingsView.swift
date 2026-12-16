@@ -78,7 +78,16 @@ public struct SettingsView: View {
             Section("Video") {
                 Toggle("Hardware Super-Resolution (Apple MetalFX)", isOn: $enhancer.isAutomaticSuperResolutionEnabled)
 
-                if enhancer.isAutomaticSuperResolutionEnabled || enhancer.activeMode == .metalFX {
+                Picker("Super-Resolution Mode", selection: Binding(
+                    get: { enhancer.activeMode },
+                    set: { enhancer.setMode($0) }
+                )) {
+                    ForEach(VideoEnhancer.EnhancementMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+
+                if enhancer.isAutomaticSuperResolutionEnabled || enhancer.activeMode == .metalFX || enhancer.activeMode == .vtSuperRes || enhancer.activeMode == .vtLowLatencySuperRes {
                     HStack(spacing: 10) {
                         Text("Sharpness")
                         Slider(value: $enhancer.intensity, in: 0.0...1.0, step: 0.05)

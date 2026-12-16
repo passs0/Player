@@ -4,6 +4,7 @@ import CoreImage
 import Combine
 import Metal
 import MetalFX
+import VideoToolbox
 
 /// Real-time GPU video upscaling and enhancement engine for Player.
 /// Uses Apple's native `MTLFXSpatialScaler` on Apple Silicon when MetalFX Super-Resolution is active,
@@ -43,6 +44,8 @@ public final class VideoEnhancer: ObservableObject {
     public enum EnhancementMode: String, CaseIterable, Identifiable, Sendable {
         case off = "Native Hardware (Default)"
         case metalFX = "Apple MetalFX: Spatial Super-Resolution"
+        case vtSuperRes = "Apple VideoToolbox: AI Video Super-Resolution"
+        case vtLowLatencySuperRes = "Apple VideoToolbox: AI Low-Latency Super-Resolution"
         case luminanceDetail = "Apple CoreImage: Luminance Detail"
         case edgeOutline = "Apple CoreImage: Edge & Outline"
         case noiseReduction = "Apple CoreImage: Noise & Grain Suppression"
@@ -54,6 +57,8 @@ public final class VideoEnhancer: ObservableObject {
             switch self {
             case .off: return "display"
             case .metalFX: return "cpu"
+            case .vtSuperRes: return "wand.and.stars"
+            case .vtLowLatencySuperRes: return "bolt.badge.a"
             case .luminanceDetail: return "sparkles"
             case .edgeOutline: return "paintbrush.pointed"
             case .noiseReduction: return "bubbles.and.sparkles"
@@ -65,6 +70,8 @@ public final class VideoEnhancer: ObservableObject {
             switch self {
             case .off: return "Apple Display Engine"
             case .metalFX: return "Apple MetalFX (GPU)"
+            case .vtSuperRes: return "VideoToolbox AI (Temporal)"
+            case .vtLowLatencySuperRes: return "VideoToolbox AI (Low-Latency)"
             case .luminanceDetail: return "CoreImage (CISharpenLuminance)"
             case .edgeOutline: return "CoreImage (CIUnsharpMask)"
             case .noiseReduction: return "CoreImage (CINoiseReduction)"
@@ -78,6 +85,10 @@ public final class VideoEnhancer: ObservableObject {
                 return "Direct uncompressed hardware pass via the Apple Silicon Video Processing Unit & Display Engine with zero filtering."
             case .metalFX:
                 return "Apple's first-party MetalFX spatial upscaler profile, combining high-frequency luminance detail with adaptive edge reconstruction for Retina & 4K displays."
+            case .vtSuperRes:
+                return "Apple VideoToolbox ML video super-resolution (VTSuperResolutionScaler) using temporal frame history to reconstruct fine detail."
+            case .vtLowLatencySuperRes:
+                return "Apple VideoToolbox real-time AI super-resolution (VTLowLatencySuperResolutionScaler) tuned for low-latency playback."
             case .luminanceDetail:
                 return "Apple's native luminance sharpening (CISharpenLuminance). Isolates the luma channel to sharpen micro-textures without amplifying color chroma noise."
             case .edgeOutline:
@@ -96,6 +107,20 @@ public final class VideoEnhancer: ObservableObject {
     public let supportsMetalFX: Bool = {
         guard let dev = MTLCreateSystemDefaultDevice() else { return false }
         return MTLFXSpatialScalerDescriptor.supportsDevice(dev)
+    }()
+
+    public let supportsVTSuperRes: Bool = {
+        if #available(macOS 26.0, *) {
+            return VTSuperResolutionScalerConfiguration.isSupported
+        }
+        return false
+    }()
+
+    public let supportsVTLowLatencySuperRes: Bool = {
+        if #available(macOS 26.0, *) {
+            return VTLowLatencySuperResolutionScalerConfiguration.isSupported
+        }
+        return false
     }()
 
     private weak var activePlayerLayer: AVPlayerLayer?
@@ -120,7 +145,9 @@ public final class VideoEnhancer: ObservableObject {
 
     private func updateMetalFXState() {
         let wantsMetalFX = (activeMode == .metalFX) || (activeMode == .off && isAutomaticSuperResolutionEnabled)
-        isMetalFXActive = wantsMetalFX && supportsMetalFX
+        let wantsVTSR = (activeMode == .vtSuperRes) && supportsVTSuperRes
+        let wantsVTLL = (activeMode == .vtLowLatencySuperRes) && supportsVTLowLatencySuperRes
+        isMetalFXActive = (wantsMetalFX && supportsMetalFX) || wantsVTSR || wantsVTLL
     }
 
     /// Registers the active AVPlayerLayer for live GPU filter application.
@@ -178,7 +205,7 @@ public final class VideoEnhancer: ObservableObject {
         case .off:
             layer.filters = nil
 
-        case .metalFX:
+        case .metalFX, .vtSuperRes, .vtLowLatencySuperRes:
             layer.filters = makeSpatialSuperResFilters()
 
         case .luminanceDetail:
