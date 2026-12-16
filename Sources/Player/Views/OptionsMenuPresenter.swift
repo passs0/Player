@@ -364,12 +364,6 @@ public final class OptionsMenuPresenter: NSObject {
         PlayerController.shared.isLetterboxed = false
     }
 
-    @objc private func handleSelectEnhancementMode(_ sender: NSMenuItem) {
-        if let mode = sender.representedObject as? VideoEnhancer.EnhancementMode {
-            VideoEnhancer.shared.setMode(mode)
-        }
-    }
-
     @objc private func handleToggleStats() {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
             MediaCoordinator.shared.isInspectorPresented.toggle()

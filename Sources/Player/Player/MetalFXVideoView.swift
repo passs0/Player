@@ -4,7 +4,6 @@ import CoreVideo
 import Metal
 import MetalFX
 import MetalKit
-import VideoToolbox
 
 /// Real-time Apple Silicon MetalFX (`MTLFXSpatialScaler`) video renderer.
 /// Upscales decoded `CVPixelBuffer` frames (`64RGBAHalf` / `rgba16Float`) directly on the GPU,
@@ -20,21 +19,9 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
     private var upscaledTexture: MTLTexture?
     private var scalerKey: ScalerKey?
 
-    private var vtProcessor: AnyObject?
-    private var vtSessionKey: VTSessionKey?
-    private var vtModelDownloadRequested: Bool = false
-    private var vtPrevSrcPB: CVPixelBuffer?
-    private var vtPrevDstPB: CVPixelBuffer?
-    private var vtSrc420PB: CVPixelBuffer?
-    private var vtDst420PB: CVPixelBuffer?
-    private var vtDstRGBAPB: CVPixelBuffer?
-    private var rgbaToNV12Pipeline: MTLComputePipelineState?
-    private var nv12ToRGBAPipeline: MTLComputePipelineState?
-
     private weak var lastVideoOutput: AVPlayerItemVideoOutput?
     private var cachedCVTexture: CVMetalTexture?
     private var cachedInputTexture: MTLTexture?
-    private var cachedPixelBuffer: CVPixelBuffer?
     private var cachedIsHDR: Bool = false
     private var needsRedraw: Bool = false
 
@@ -44,13 +31,6 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
         let outW: Int
         let outH: Int
         let isHDR: Bool
-    }
-
-    private struct VTSessionKey: Equatable {
-        let mode: VideoEnhancer.EnhancementMode
-        let inW: Int
-        let inH: Int
-        let scale: Float
     }
 
     private struct Uniforms {
@@ -108,9 +88,6 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
     public func resetFrameCache() {
         cachedCVTexture = nil
         cachedInputTexture = nil
-        cachedPixelBuffer = nil
-        vtPrevSrcPB = nil
-        vtPrevDstPB = nil
         needsRedraw = true
     }
 
@@ -175,67 +152,12 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
             float3 sharpened = clamp(c.rgb - lap * u.sharpness, mn, mx);
             return float4(sharpened, c.a);
         }
-
-        kernel void rgba16f_to_nv12(texture2d<float, access::read> src [[texture(0)]],
-                                    texture2d<float, access::write> yOut [[texture(1)]],
-                                    texture2d<float, access::write> uvOut [[texture(2)]],
-                                    uint2 gid [[thread_position_in_grid]]) {
-            uint w = yOut.get_width();
-            uint h = yOut.get_height();
-            uint2 base = gid * 2;
-            if (base.x >= w || base.y >= h) return;
-
-            const float3 yCoeff = float3(0.2126, 0.7152, 0.0722);
-            float3 avg = float3(0.0);
-            int count = 0;
-            for (uint dy = 0; dy < 2; dy++) {
-                for (uint dx = 0; dx < 2; dx++) {
-                    uint2 p = base + uint2(dx, dy);
-                    if (p.x < w && p.y < h) {
-                        float3 rgb = clamp(src.read(p).rgb, 0.0, 1.0);
-                        float y = dot(rgb, yCoeff) * (219.0 / 255.0) + (16.0 / 255.0);
-                        yOut.write(float4(y, 0, 0, 1), p);
-                        avg += rgb;
-                        count++;
-                    }
-                }
-            }
-            avg /= float(max(count, 1));
-            float yAvg = dot(avg, yCoeff);
-            float cb = (avg.b - yAvg) / 1.8556 * (224.0 / 255.0) + 0.5;
-            float cr = (avg.r - yAvg) / 1.5748 * (224.0 / 255.0) + 0.5;
-            uvOut.write(float4(cb, cr, 0, 1), gid);
-        }
-
-        kernel void nv12_to_rgba16f(texture2d<float, access::read> yIn [[texture(0)]],
-                                    texture2d<float, access::sample> uvIn [[texture(1)]],
-                                    texture2d<float, access::write> dst [[texture(2)]],
-                                    uint2 gid [[thread_position_in_grid]]) {
-            uint w = dst.get_width();
-            uint h = dst.get_height();
-            if (gid.x >= w || gid.y >= h) return;
-            constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
-            float2 uvCoord = (float2(gid) + 0.5) / float2(w, h);
-            float y = (yIn.read(gid).r - (16.0 / 255.0)) * (255.0 / 219.0);
-            float2 cbcr = (uvIn.sample(s, uvCoord).rg - 0.5) * (255.0 / 224.0);
-            float r = y + 1.5748 * cbcr.y;
-            float g = y - 0.1873 * cbcr.x - 0.4681 * cbcr.y;
-            float b = y + 1.8556 * cbcr.x;
-            dst.write(float4(clamp(float3(r, g, b), 0.0, 1.0), 1.0), gid);
-        }
         """
 
         guard let lib = try? mtlDevice.makeLibrary(source: msl, options: nil),
               let vfn = lib.makeFunction(name: "metalfx_vertex"),
               let ffn = lib.makeFunction(name: "metalfx_fragment") else {
             return
-        }
-
-        if let k1 = lib.makeFunction(name: "rgba16f_to_nv12") {
-            rgbaToNV12Pipeline = try? mtlDevice.makeComputePipelineState(function: k1)
-        }
-        if let k2 = lib.makeFunction(name: "nv12_to_rgba16f") {
-            nv12ToRGBAPipeline = try? mtlDevice.makeComputePipelineState(function: k2)
         }
 
         let desc = MTLRenderPipelineDescriptor()
@@ -326,23 +248,8 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
 
         var displayTex: MTLTexture = inputTex
         if targetW > inputTex.width || targetH > inputTex.height {
-            let mode = VideoEnhancer.shared.activeMode
-            var vtOutTex: MTLTexture? = nil
-            if mode == .vtSuperRes || mode == .vtLowLatencySuperRes {
-                vtOutTex = encodeVideoToolboxUpscale(
-                    mode: mode,
-                    inputTex: inputTex,
-                    inputPB: cachedPixelBuffer,
-                    targetW: targetW,
-                    targetH: targetH,
-                    cmdBuf: cmdBuf,
-                    isNewFrame: pulledNewFrame
-                )
-            }
-            if let vtOutTex {
-                displayTex = vtOutTex
-            } else if let scaler = ensureScaler(inW: inputTex.width, inH: inputTex.height, outW: targetW, outH: targetH, isHDR: cachedIsHDR),
-                      let outTex = upscaledTexture {
+            if let scaler = ensureScaler(inW: inputTex.width, inH: inputTex.height, outW: targetW, outH: targetH, isHDR: cachedIsHDR),
+               let outTex = upscaledTexture {
                 scaler.colorTexture = inputTex
                 scaler.outputTexture = outTex
                 scaler.encode(commandBuffer: cmdBuf)
@@ -426,200 +333,6 @@ public final class MetalFXVideoView: MTKView, MTKViewDelegate {
 
         cachedCVTexture = wrapped
         cachedInputTexture = tex
-        cachedPixelBuffer = pixelBuffer
-    }
-
-    private func encodeVideoToolboxUpscale(
-        mode: VideoEnhancer.EnhancementMode,
-        inputTex: MTLTexture,
-        inputPB: CVPixelBuffer?,
-        targetW: Int,
-        targetH: Int,
-        cmdBuf: MTLCommandBuffer,
-        isNewFrame: Bool
-    ) -> MTLTexture? {
-        guard #available(macOS 26.0, *) else { return nil }
-        let inW = inputTex.width
-        let inH = inputTex.height
-
-        if mode == .vtLowLatencySuperRes {
-            guard VTLowLatencySuperResolutionScalerConfiguration.isSupported,
-                  let toNV12 = rgbaToNV12Pipeline,
-                  let toRGBA = nv12ToRGBAPipeline else { return nil }
-            let scales = VTLowLatencySuperResolutionScalerConfiguration
-                .supportedScaleFactors(frameWidth: inW, frameHeight: inH)
-                .sorted()
-            guard !scales.isEmpty else { return nil }
-            let desired = max(Float(targetW) / Float(inW), Float(targetH) / Float(inH))
-            let chosenScale = scales.first(where: { $0 >= desired }) ?? scales.last!
-            let outW = Int(round(Float(inW) * chosenScale))
-            let outH = Int(round(Float(inH) * chosenScale))
-            let key = VTSessionKey(mode: mode, inW: inW, inH: inH, scale: chosenScale)
-            if vtSessionKey != key || vtProcessor == nil {
-                if let oldProc = vtProcessor as? VTFrameProcessor { oldProc.endSession() }
-                let cfg = VTLowLatencySuperResolutionScalerConfiguration(frameWidth: inW, frameHeight: inH, scaleFactor: chosenScale)
-                let proc = VTFrameProcessor()
-                do {
-                    try proc.startSession(configuration: cfg)
-                } catch {
-                    return nil
-                }
-                vtProcessor = proc
-                vtSessionKey = key
-                vtSrc420PB = makePixelBuffer(width: inW, height: inH, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
-                vtDst420PB = makePixelBuffer(width: outW, height: outH, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
-                upscaledTexture = makeRGBA16FTexture(width: outW, height: outH)
-            }
-            guard let proc = vtProcessor as? VTFrameProcessor,
-                  let srcPB = vtSrc420PB,
-                  let dstPB = vtDst420PB,
-                  let outTex = upscaledTexture,
-                  let srcY = makePlaneTexture(pb: srcPB, plane: 0, format: .r8Unorm),
-                  let srcUV = makePlaneTexture(pb: srcPB, plane: 1, format: .rg8Unorm),
-                  let dstY = makePlaneTexture(pb: dstPB, plane: 0, format: .r8Unorm),
-                  let dstUV = makePlaneTexture(pb: dstPB, plane: 1, format: .rg8Unorm) else {
-                return nil
-            }
-            if isNewFrame || vtPrevSrcPB == nil {
-                if let comp = cmdBuf.makeComputeCommandEncoder() {
-                    comp.setComputePipelineState(toNV12)
-                    comp.setTexture(inputTex, index: 0)
-                    comp.setTexture(srcY, index: 1)
-                    comp.setTexture(srcUV, index: 2)
-                    let tg = MTLSize(width: 16, height: 16, depth: 1)
-                    let groups = MTLSize(width: ((inW + 1) / 2 + 15) / 16, height: ((inH + 1) / 2 + 15) / 16, depth: 1)
-                    comp.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
-                    comp.endEncoding()
-                }
-                let pts = CMTime(seconds: CACurrentMediaTime(), preferredTimescale: 600)
-                guard let srcFrame = VTFrameProcessorFrame(buffer: srcPB, presentationTimeStamp: pts),
-                      let dstFrame = VTFrameProcessorFrame(buffer: dstPB, presentationTimeStamp: pts) else {
-                    return nil
-                }
-                let params = VTLowLatencySuperResolutionScalerParameters(sourceFrame: srcFrame, destinationFrame: dstFrame)
-                proc.process(with: cmdBuf, parameters: params)
-                if let comp = cmdBuf.makeComputeCommandEncoder() {
-                    comp.setComputePipelineState(toRGBA)
-                    comp.setTexture(dstY, index: 0)
-                    comp.setTexture(dstUV, index: 1)
-                    comp.setTexture(outTex, index: 2)
-                    let tg = MTLSize(width: 16, height: 16, depth: 1)
-                    let groups = MTLSize(width: (outW + 15) / 16, height: (outH + 15) / 16, depth: 1)
-                    comp.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
-                    comp.endEncoding()
-                }
-                vtPrevSrcPB = srcPB
-            }
-            return outTex
-        }
-
-        if mode == .vtSuperRes {
-            guard VTSuperResolutionScalerConfiguration.isSupported,
-                  inW <= 1920, inH <= 1080,
-                  let inputPB else { return nil }
-            let scaleInt = VTSuperResolutionScalerConfiguration.supportedScaleFactors.first ?? 4
-            let key = VTSessionKey(mode: mode, inW: inW, inH: inH, scale: Float(scaleInt))
-            if vtSessionKey != key || vtProcessor == nil {
-                guard let cfg = VTSuperResolutionScalerConfiguration(
-                    frameWidth: inW,
-                    frameHeight: inH,
-                    scaleFactor: scaleInt,
-                    inputType: .video,
-                    usePrecomputedFlow: false,
-                    qualityPrioritization: .normal,
-                    revision: VTSuperResolutionScalerConfiguration.defaultRevision
-                ) else { return nil }
-                if cfg.configurationModelStatus != VTSuperResolutionScalerConfiguration.ModelStatus.ready {
-                    if cfg.configurationModelStatus == VTSuperResolutionScalerConfiguration.ModelStatus.downloadRequired && !vtModelDownloadRequested {
-                        vtModelDownloadRequested = true
-                        Task {
-                            try? await cfg.downloadConfigurationModel()
-                            await MainActor.run { [weak self] in
-                                self?.vtModelDownloadRequested = false
-                                self?.needsRedraw = true
-                            }
-                        }
-                    }
-                    return nil
-                }
-                if let oldProc = vtProcessor as? VTFrameProcessor { oldProc.endSession() }
-                let proc = VTFrameProcessor()
-                do {
-                    try proc.startSession(configuration: cfg)
-                } catch {
-                    return nil
-                }
-                vtProcessor = proc
-                vtSessionKey = key
-                vtPrevSrcPB = nil
-                vtPrevDstPB = nil
-                vtDstRGBAPB = makePixelBuffer(width: inW * scaleInt, height: inH * scaleInt, format: kCVPixelFormatType_64RGBAHalf)
-            }
-            guard let proc = vtProcessor as? VTFrameProcessor,
-                  let dstPB = vtDstRGBAPB else { return nil }
-            let pts = CMTime(seconds: CACurrentMediaTime(), preferredTimescale: 600)
-            if isNewFrame {
-                guard let srcFrame = VTFrameProcessorFrame(buffer: inputPB, presentationTimeStamp: pts),
-                      let dstFrame = VTFrameProcessorFrame(buffer: dstPB, presentationTimeStamp: pts) else {
-                    return nil
-                }
-                let prevSrc = vtPrevSrcPB.flatMap { VTFrameProcessorFrame(buffer: $0, presentationTimeStamp: pts) }
-                let prevDst = vtPrevDstPB.flatMap { VTFrameProcessorFrame(buffer: $0, presentationTimeStamp: pts) }
-                let subMode: VTSuperResolutionScalerParameters.SubmissionMode = (prevSrc != nil && prevDst != nil) ? .sequential : .random
-                guard let params = VTSuperResolutionScalerParameters(
-                    sourceFrame: srcFrame,
-                    previousFrame: prevSrc,
-                    previousOutputFrame: prevDst,
-                    opticalFlow: nil,
-                    submissionMode: subMode,
-                    destinationFrame: dstFrame
-                ) else { return nil }
-                proc.process(with: cmdBuf, parameters: params)
-                vtPrevSrcPB = inputPB
-                vtPrevDstPB = dstPB
-            }
-            if let cache = textureCache {
-                var cvTex: CVMetalTexture?
-                let st = CVMetalTextureCacheCreateTextureFromImage(
-                    kCFAllocatorDefault, cache, dstPB, nil, .rgba16Float,
-                    inW * scaleInt, inH * scaleInt, 0, &cvTex
-                )
-                if st == kCVReturnSuccess, let cvTex, let tex = CVMetalTextureGetTexture(cvTex) {
-                    return tex
-                }
-            }
-            return nil
-        }
-
-        return nil
-    }
-
-    private func makePixelBuffer(width: Int, height: Int, format: OSType) -> CVPixelBuffer? {
-        let attrs: [String: Any] = [
-            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
-        ]
-        var pb: CVPixelBuffer?
-        CVPixelBufferCreate(kCFAllocatorDefault, width, height, format, attrs as CFDictionary, &pb)
-        return pb
-    }
-
-    private func makeRGBA16FTexture(width: Int, height: Int) -> MTLTexture? {
-        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
-        td.usage = [.shaderRead, .shaderWrite, .renderTarget]
-        td.storageMode = .private
-        return mtlDevice.makeTexture(descriptor: td)
-    }
-
-    private func makePlaneTexture(pb: CVPixelBuffer, plane: Int, format: MTLPixelFormat) -> MTLTexture? {
-        guard let cache = textureCache else { return nil }
-        let w = CVPixelBufferGetWidthOfPlane(pb, plane)
-        let h = CVPixelBufferGetHeightOfPlane(pb, plane)
-        var cvTex: CVMetalTexture?
-        let st = CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, cache, pb, nil, format, w, h, plane, &cvTex
-        )
-        guard st == kCVReturnSuccess, let cvTex else { return nil }
-        return CVMetalTextureGetTexture(cvTex)
     }
 
     private func ensureScaler(inW: Int, inH: Int, outW: Int, outH: Int, isHDR: Bool) -> MTLFXSpatialScaler? {
