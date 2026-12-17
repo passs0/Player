@@ -22,16 +22,16 @@
 
 ## What it does
 
-- **Zero-overhead native path:** Plays `.mp4` and `.mov` directly with `AVPlayer` at ~0% CPU, and remuxes `.mkv`/`.webm` to local HLS in `< 100ms` without re-encoding video.
-- **Hardware transcode & streams:** Uses Apple VideoToolbox for VP9/AV1 and bridges web URLs via `yt-dlp` + `ffmpeg` (auto-managed in user space with no Homebrew required).
-- **Hardware Super-Resolution:** Real-time Apple MetalFX Spatial Super-Resolution with adjustable GPU sharpening.
-- **Subtitles & audio:** Built-in OpenSubtitles.com search (`⌥⌘S`) with `MovieHash` matching, delay controls (`G` / `H`), sidecar `.srt`/`.ass`/`.vtt` discovery, 5.1/7.1 surround, Dolby Atmos, and lossless `.flac`/`.alac` playback with cover art.
+- **Native first:** Plays MP4 and MOV straight through AVPlayer, and remuxes MKV and WebM on the fly without re-encoding video.
+- **Wide format support:** VP9, AV1, FLAC and web URLs work through ffmpeg and yt-dlp, downloaded automatically on first use.
+- **Super-Resolution:** Real-time MetalFX upscaling with an adjustable sharpness slider.
+- **Subtitles and audio:** OpenSubtitles search (`⌥⌘S`), delay controls (`G` / `H`), sidecar SRT, ASS and VTT files, surround sound, and lossless audio with cover art.
 
 ## How it compares
 
 | | Player | QuickTime Player | IINA | VLC | Infuse |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **App size** | ~3 MB | Built-in | ~140 MB | ~140 MB | ~80 MB |
+| **App size** | ~3 MB download | Built-in | ~140 MB | ~140 MB | ~80 MB |
 | **Price / License** | Free (MIT) | Free | Free (GPL) | Free (GPL) | Freemium / Sub |
 | **Native `AVPlayer` path** | Yes | Yes | No (`mpv`) | No (`libvlc`) | Custom Metal |
 | **MKV / WebM / VP9 / AV1** | Yes (via `ffmpeg`) | No | Yes | Yes | Yes |
@@ -43,10 +43,10 @@
 | **Intel Mac support** | No (Apple Silicon) | Yes | Yes | Yes | Yes |
 
 **Where Player falls short:**
-- **No media library or network shares:** Unlike Infuse or VLC, Player doesn't browse SMB/NFS shares, Plex, or Jellyfin libraries—it's a single-file/URL player.
-- **No playlists or trim/export tools:** QuickTime handles quick trimming and screen recording; IINA and VLC support playlists and deeper `mpv`/shader scripting.
-- **Depends on `ffmpeg`/`yt-dlp` for non-native formats:** `.mkv`, VP9, AV1, and web streams require Player's user-space helper download on first use, and seeking on heavy software-decoded streams isn't as instant as `mpv` in IINA.
-- **Apple Silicon & macOS 13+ only:** No Intel Mac, iOS, or tvOS builds.
+- **No library or network shares:** It plays single files and URLs; no SMB, Plex or Jellyfin browsing.
+- **No playlists or trimming:** QuickTime trims and records; IINA and VLC offer playlists and deeper scripting.
+- **Helper download:** MKV, VP9, AV1 and web streams need ffmpeg and yt-dlp on first use.
+- **Apple Silicon, macOS 13+ only:** No Intel build.
 
 ## Install
 

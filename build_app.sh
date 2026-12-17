@@ -64,17 +64,6 @@ if [ -d "assets/Player.icon" ]; then
         /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$CONTENTS_DIR/Info.plist" 2>/dev/null || true
         /usr/libexec/PlistBuddy -c "Merge \"$PARTIAL_PLIST\"" "$CONTENTS_DIR/Info.plist"
         rm -f "$PARTIAL_PLIST"
-        if [ -f "$RESOURCES_DIR/Assets.car" ]; then
-            cp "$RESOURCES_DIR/Assets.car" "Resources/Assets.car"
-        fi
-    elif [ -f "Resources/Assets.car" ]; then
-        echo "🎨 Using precompiled dynamic Assets.car (Light, Dark, Clear, and Tinted variants)..."
-        cp "Resources/Assets.car" "$RESOURCES_DIR/Assets.car"
-        if [ -f "Resources/Player.icns" ]; then
-            cp "Resources/Player.icns" "$RESOURCES_DIR/Player.icns"
-        fi
-        /usr/libexec/PlistBuddy -c "Set :CFBundleIconName Player" "$CONTENTS_DIR/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string Player" "$CONTENTS_DIR/Info.plist"
-        /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile Player" "$CONTENTS_DIR/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Player" "$CONTENTS_DIR/Info.plist"
     elif [ "${CI:-}" = "true" ]; then
         echo "Error: Xcode with actool is required to build the dynamic app icon." >&2
         exit 1
@@ -83,8 +72,8 @@ if [ -d "assets/Player.icon" ]; then
     fi
 fi
 
-# Assets.car carries the four appearance variants; keep the legacy ICNS only when Assets.car is absent.
-if [ ! -f "$RESOURCES_DIR/Assets.car" ] && [ ! -f "$RESOURCES_DIR/Player.icns" ] && [ -f "Resources/AppIcon.icns" ]; then
+# Assets.car carries the appearance variants; fall back to the static ICNS when it is absent.
+if [ ! -f "$RESOURCES_DIR/Assets.car" ] && [ -f "Resources/AppIcon.icns" ]; then
     cp "Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
 

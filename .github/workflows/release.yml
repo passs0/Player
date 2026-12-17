@@ -21,22 +21,11 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Select Xcode with Icon Composer asset support
+      - name: Toolchain info
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
-          if [ -n "$XCODE_APP" ]; then
-            echo "Selecting $XCODE_APP"
-            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          fi
-          XCODE_VERSION="$(xcodebuild -version | awk '/^Xcode / { print $2; exit }')"
-          XCODE_MAJOR="${XCODE_VERSION%%.*}"
-          if [ -z "$XCODE_MAJOR" ] || [ "$XCODE_MAJOR" -lt 26 ]; then
-            echo "Xcode 26.6 or later is required to compile the latest icon assets (found: ${XCODE_VERSION:-unknown})." >&2
-            exit 1
-          fi
-          xcrun --find actool
+          xcodebuild -version
           xcrun actool --version
           swift --version
 
@@ -64,7 +53,7 @@ jobs:
           ./scripts/package_dmg.sh
 
       - name: Upload DMG Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Player-${{ steps.get_version.outputs.version }}-macOS
           path: "*.dmg"
