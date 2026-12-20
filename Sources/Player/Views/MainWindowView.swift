@@ -127,7 +127,7 @@ public struct MainWindowView: View {
 
     private func handlePlayableURLChange(_ newURL: URL?) {
         if let url = newURL {
-            if !playerController.isSeeking {
+            if !playerController.isSeeking && !playerController.isUsingNativeMKV {
                 let expDuration = coordinator.knownDuration
                 let initTime = coordinator.pendingInitialTime
                 coordinator.pendingInitialTime = nil

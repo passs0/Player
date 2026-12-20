@@ -9,17 +9,20 @@ public struct NativeSlider: NSViewRepresentable {
     public var range: ClosedRange<Double> = 0.0...1.0
     public var trackFillColor: NSColor = .controlAccentColor
     public var onEditingChanged: ((Bool) -> Void)?
+    public var onHoverChanged: ((Double?, CGFloat) -> Void)?
 
     public init(
         value: Binding<Double>,
         in range: ClosedRange<Double> = 0.0...1.0,
         trackFillColor: NSColor = .controlAccentColor,
-        onEditingChanged: ((Bool) -> Void)? = nil
+        onEditingChanged: ((Bool) -> Void)? = nil,
+        onHoverChanged: ((Double?, CGFloat) -> Void)? = nil
     ) {
         self._value = value
         self.range = range
         self.trackFillColor = trackFillColor
         self.onEditingChanged = onEditingChanged
+        self.onHoverChanged = onHoverChanged
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -38,6 +41,7 @@ public struct NativeSlider: NSViewRepresentable {
         slider.focusRingType = .none
         slider.controlSize = .small
         slider.onEditingChanged = onEditingChanged
+        slider.onHoverChanged = onHoverChanged
         if #available(macOS 14.0, *) {
             slider.trackFillColor = trackFillColor
         }
@@ -48,6 +52,7 @@ public struct NativeSlider: NSViewRepresentable {
     public func updateNSView(_ nsView: NativeAppKitSlider, context: Context) {
         context.coordinator.parent = self
         nsView.onEditingChanged = onEditingChanged
+        nsView.onHoverChanged = onHoverChanged
 
         if range.upperBound > range.lowerBound {
             if range.upperBound > nsView.maxValue {
@@ -89,7 +94,9 @@ public struct NativeSlider: NSViewRepresentable {
 /// Native AppKit NSSlider subclass configured for responsive media playback control.
 public final class NativeAppKitSlider: NSSlider {
     public var onEditingChanged: ((Bool) -> Void)?
+    public var onHoverChanged: ((Double?, CGFloat) -> Void)?
     public private(set) var isTrackingMouse = false
+    private var hoverTrackingArea: NSTrackingArea?
 
     // Prevent macOS window-background dragging from intercepting slider interactions
     public override var mouseDownCanMoveWindow: Bool { false }
@@ -100,6 +107,48 @@ public final class NativeAppKitSlider: NSSlider {
         addCursorRect(bounds, cursor: .pointingHand)
     }
 
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    private func valueAndFraction(for event: NSEvent) -> (value: Double, fraction: CGFloat) {
+        let point = convert(event.locationInWindow, from: nil)
+        let knobInset: CGFloat = 6.0
+        let usableWidth = max(1.0, bounds.width - knobInset * 2.0)
+        let fraction = max(0.0, min(1.0, (point.x - knobInset) / usableWidth))
+        let val = minValue + Double(fraction) * (maxValue - minValue)
+        return (val, fraction)
+    }
+
+    public override func mouseEntered(with event: NSEvent) {
+        guard isEnabled, maxValue > minValue, onHoverChanged != nil else { return }
+        let hit = valueAndFraction(for: event)
+        onHoverChanged?(hit.value, hit.fraction)
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        guard isEnabled, maxValue > minValue, onHoverChanged != nil else { return }
+        let hit = valueAndFraction(for: event)
+        onHoverChanged?(hit.value, hit.fraction)
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        if !isTrackingMouse {
+            onHoverChanged?(nil, 0)
+        }
+    }
+
     public override func mouseDown(with event: NSEvent) {
         guard isEnabled, maxValue > minValue, bounds.width > 0 else { return }
         isTrackingMouse = true
@@ -108,15 +157,16 @@ public final class NativeAppKitSlider: NSSlider {
         // Move the thumb directly under the cursor first so clicking anywhere on the track
         // jumps immediately, then hand off to super.mouseDown so AppKit renders the native
         // macOS Liquid Glass thumb magnification and drag physics.
-        let point = convert(event.locationInWindow, from: nil)
-        let knobInset: CGFloat = 6.0
-        let usableWidth = max(1.0, bounds.width - knobInset * 2.0)
-        let fraction = max(0.0, min(1.0, (point.x - knobInset) / usableWidth))
-        doubleValue = minValue + fraction * (maxValue - minValue)
+        let hit = valueAndFraction(for: event)
+        doubleValue = hit.value
+        onHoverChanged?(hit.value, hit.fraction)
         sendAction(action, to: target)
 
         super.mouseDown(with: event)
         isTrackingMouse = false
         onEditingChanged?(false)
+        if !bounds.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) {
+            onHoverChanged?(nil, 0)
+        }
     }
 }

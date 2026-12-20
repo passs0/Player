@@ -1209,9 +1209,20 @@ private struct TimelineScrubberBar: View {
     @State private var isDraggingScrubber = false
     @State private var wasPlayingBeforeScrub = false
     @State private var scrubTime: Double = 0
+    @State private var hoveredTime: Double? = nil
+    @State private var hoverFraction: CGFloat = 0
+    @State private var previewImage: CGImage? = nil
+    @State private var previewImageKey: Int = -1
 
     private var currentTimeValue: Double {
         isDraggingScrubber ? scrubTime : timeState.currentTime
+    }
+
+    private var previewAspectRatio: CGFloat {
+        guard let size = playerController.naturalVideoSize, size.width > 0, size.height > 0 else {
+            return 16.0 / 9.0
+        }
+        return max(0.5, min(2.6, size.width / size.height))
     }
 
     var body: some View {
@@ -1227,7 +1238,15 @@ private struct TimelineScrubberBar: View {
                     get: { currentTimeValue },
                     set: { target in
                         scrubTime = target
-                        playerController.seek(to: target, accurate: !isDraggingScrubber)
+                        let dur = max(timeState.duration, 1.0)
+                        hoverFraction = CGFloat(max(0.0, min(1.0, target / dur)))
+                        if isDraggingScrubber {
+                            hoveredTime = target
+                            playerController.scrub(to: target)
+                            requestPreviewFrame(at: target)
+                        } else {
+                            playerController.seek(to: target, accurate: true)
+                        }
                         onUserActivity()
                     }
                 ),
@@ -1238,26 +1257,88 @@ private struct TimelineScrubberBar: View {
                         scrubTime = timeState.currentTime
                         isDraggingScrubber = true
                         wasPlayingBeforeScrub = playerController.isPlaying
+                        playerController.warmScrub()
                         if wasPlayingBeforeScrub { playerController.pause() }
                     } else {
                         isDraggingScrubber = false
-                        playerController.seek(to: scrubTime, accurate: true)
+                        playerController.finishScrub(at: scrubTime)
                         if wasPlayingBeforeScrub {
                             playerController.play()
                             wasPlayingBeforeScrub = false
                         }
                     }
                     onUserActivity()
+                },
+                onHoverChanged: { time, fraction in
+                    if let time {
+                        if hoveredTime == nil {
+                            playerController.warmScrub()
+                        }
+                        hoveredTime = time
+                        hoverFraction = fraction
+                        requestPreviewFrame(at: time)
+                    } else if !isDraggingScrubber {
+                        hoveredTime = nil
+                        playerController.cancelPreview()
+                    }
                 }
             )
             .frame(minWidth: sliderMinWidth, maxWidth: .infinity)
             .frame(height: sliderHeight)
+            .overlay(alignment: .topLeading) {
+                if let displayTime = isDraggingScrubber ? scrubTime : hoveredTime, timeState.duration > 0 {
+                    GeometryReader { geo in
+                        let bubbleWidth: CGFloat = 176
+                        let thumbHeight = (bubbleWidth / previewAspectRatio).rounded()
+                        let bubbleHeight = thumbHeight + 22
+                        let rawX = hoverFraction * geo.size.width
+                        let clampedX = max(bubbleWidth * 0.5, min(geo.size.width - bubbleWidth * 0.5, rawX))
+
+                        VStack(spacing: 0) {
+                            ZStack {
+                                Color.black
+                                if let img = previewImage {
+                                    Image(decorative: img, scale: 1.0, orientation: .up)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                }
+                            }
+                            .frame(width: bubbleWidth, height: thumbHeight)
+                            .clipped()
+
+                            Text(formatTime(displayTime))
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundColor(.white)
+                                .frame(width: bubbleWidth, height: 22)
+                                .background(Color.black.opacity(0.88))
+                        }
+                        .frame(width: bubbleWidth, height: bubbleHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.55), radius: 10, y: 4)
+                        .position(x: clampedX, y: -(bubbleHeight * 0.5 + 10))
+                        .allowsHitTesting(false)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
 
             Text(formatRemainingTime())
                 .font(.system(size: fontSize, weight: .medium))
                 .monospacedDigit()
                 .foregroundColor(.white.opacity(textOpacity))
                 .frame(minWidth: 42, alignment: .trailing)
+        }
+    }
+
+    private func requestPreviewFrame(at seconds: Double) {
+        playerController.requestPreview(at: seconds) { image, key in
+            guard key != previewImageKey else { return }
+            previewImageKey = key
+            previewImage = image
         }
     }
 

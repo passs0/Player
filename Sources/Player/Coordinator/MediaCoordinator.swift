@@ -210,6 +210,57 @@ public final class MediaCoordinator: ObservableObject {
     }
 
     private func processLocalFile(_ fileURL: URL) async {
+        // Cleanroom Apple-SDK-only fast path for local Matroska / WebM:
+        // Parse EBML in-process and decode via VideoToolbox / CoreMedia without spawning ffprobe or ffmpeg.
+        let ext = fileURL.pathExtension.lowercased()
+        if ext == "mkv" || ext == "webm" {
+            let parsedReader = await Task.detached(priority: .userInitiated) {
+                MatroskaReader(url: fileURL)
+            }.value
+            if let reader = parsedReader, PlayerController.shared.loadNativeMKV(reader: reader) {
+                let dur = reader.durationSeconds
+                if dur > 0 {
+                    PlayerController.shared.setKnownDuration(dur)
+                }
+                let sidecarTracks = findSidecarSubtitles(for: fileURL)
+                SubtitleManager.shared.setAvailableTracks(sidecarTracks)
+                if let initial = sidecarTracks.first(where: { $0.isDefault }) ?? sidecarTracks.first {
+                    SubtitleManager.shared.selectTrack(initial)
+                }
+                let nativeAudioTracks = reader.audioTracks.map { a -> AudioTrack in
+                    let lang = (a.language == "und" || a.language.isEmpty) ? nil : a.language
+                    let langDisplay = lang.flatMap { Locale.current.localizedString(forLanguageCode: $0) ?? $0.uppercased() }
+                    let chStr = a.channels == 1 ? "Mono" : (a.channels == 2 ? "Stereo" : (a.channels == 6 ? "5.1 Surround" : (a.channels == 8 ? "7.1 Surround" : "\(a.channels) ch")))
+                    let baseName = !a.name.isEmpty ? a.name : (langDisplay ?? "Track \(a.number)")
+                    return AudioTrack(
+                        id: "audio_\(a.number)",
+                        streamIndex: a.number,
+                        name: "\(baseName) (\(chStr))",
+                        languageCode: lang,
+                        codecName: a.codecID,
+                        channels: a.channels,
+                        channelLayout: nil,
+                        sampleRate: Int(a.sampleRate),
+                        isDefault: a.isDefault
+                    )
+                }
+                AudioManager.shared.setAvailableTracks(nativeAudioTracks)
+
+                let strategy = PlaybackStrategy.directNative(
+                    playableURL: fileURL,
+                    reason: "Native in-process Matroska/WebM + VideoToolbox"
+                )
+                self.activeStrategy = strategy
+                self.activePlayableURL = fileURL
+                self.state = .ready(strategy)
+                Task { @MainActor in
+                    WindowManager.shared.transitionToMedia(isAudio: false)
+                }
+                log("⚡️ Native in-process MKV/WebM playback started (zero ffprobe/ffmpeg subprocesses).", level: .success)
+                return
+            }
+        }
+
         state = .probing("Inspecting container & codecs with FFprobe...")
         log("🔍 Running FFprobe deep container analysis on \(fileURL.lastPathComponent)", level: .info)
 

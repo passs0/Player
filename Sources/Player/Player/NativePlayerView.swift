@@ -81,6 +81,22 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
 
     public var pipController: AVPictureInPictureController?
     public var onFileDropped: ((URL) -> Void)?
+    /// Hardware-decoded display layer used for native in-process MKV/WebM playback.
+    public let nativeDisplayLayer: AVSampleBufferDisplayLayer = {
+        let dl = AVSampleBufferDisplayLayer()
+        dl.backgroundColor = NSColor.black.cgColor
+        dl.videoGravity = PlayerController.shared.isLetterboxed ? .resizeAspect : .resizeAspectFill
+        dl.isHidden = true
+        return dl
+    }()
+    /// Zero-copy overlay layer displaying `ScrubEngine` decoded frames while scrubbing MP4/MOV/MKV.
+    private let scrubOverlayLayer: CALayer = {
+        let l = CALayer()
+        l.contentsGravity = .resizeAspect
+        l.backgroundColor = NSColor.black.cgColor
+        l.isHidden = true
+        return l
+    }()
     private var pipSubtitleHostingView: NSView?
     private var metalFXView: MetalFXVideoView?
     private var cancellables = Set<AnyCancellable>()
@@ -106,6 +122,8 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         }
 
         registerForDraggedTypes([.fileURL, .URL])
+        layer?.addSublayer(nativeDisplayLayer)
+        layer?.addSublayer(scrubOverlayLayer)
         PlayerController.shared.activePlayerNSView = self
         VideoEnhancer.shared.register(playerLayer: playerLayer)
 
@@ -129,10 +147,36 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
 
         PlayerController.shared.$isLetterboxed
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.metalFXView?.triggerRedraw()
+            .sink { [weak self] isLetterboxed in
+                guard let self else { return }
+                self.nativeDisplayLayer.videoGravity = isLetterboxed ? .resizeAspect : .resizeAspectFill
+                self.scrubOverlayLayer.contentsGravity = isLetterboxed ? .resizeAspect : .resizeAspectFill
+                self.metalFXView?.triggerRedraw()
             }
             .store(in: &cancellables)
+    }
+
+    /// Shows or hides the native `AVSampleBufferDisplayLayer` used for in-process MKV/WebM playback.
+    public func setNativePlaybackVisible(_ visible: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        nativeDisplayLayer.isHidden = !visible
+        playerLayer.isHidden = visible
+        CATransaction.commit()
+    }
+
+    /// Displays a decoded `CVPixelBuffer` directly on the scrub overlay (or hides it when `nil`).
+    public func setScrubFrame(_ pixelBuffer: CVPixelBuffer?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let pixelBuffer {
+            scrubOverlayLayer.contents = pixelBuffer
+            scrubOverlayLayer.isHidden = false
+        } else {
+            scrubOverlayLayer.contents = nil
+            scrubOverlayLayer.isHidden = true
+        }
+        CATransaction.commit()
     }
 
     public func teardown() {
@@ -164,6 +208,8 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
+        nativeDisplayLayer.frame = bounds
+        scrubOverlayLayer.frame = bounds
         CATransaction.commit()
         metalFXView?.frame = bounds
     }
@@ -173,6 +219,8 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
+        nativeDisplayLayer.frame = bounds
+        scrubOverlayLayer.frame = bounds
         CATransaction.commit()
         metalFXView?.frame = bounds
     }
@@ -182,6 +230,8 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
+        nativeDisplayLayer.frame = bounds
+        scrubOverlayLayer.frame = bounds
         CATransaction.commit()
     }
 

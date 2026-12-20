@@ -37,6 +37,19 @@ public final class PlayerController: ObservableObject {
     private var seekTimeoutTask: Task<Void, Never>?
     private var streamSeekTask: Task<Void, Never>?
 
+    // Coalesced AVPlayer drag scrubbing (only one rough seek in flight at a time).
+    private var avScrubBusy = false
+    private var avScrubNext: Double?
+
+    // Cleanroom fast-seek & native MKV/WebM components.
+    private var mediaIndex: MediaIndex?
+    private var scrubEngine: ScrubEngine?
+    private var previewSource: ScrubPreviewSource?
+    private var nativePlayer: NativeSampleBufferPlayer?
+    public private(set) var isUsingNativeMKV: Bool = false
+    private var indexingTask: Task<Void, Never>?
+    private var isScrubOverlayActive = false
+
     private var pendingResumeTime: Double? = nil
     private var pendingInitialSeekTime: Double? = nil
     private var lastSavedResumeTime: Double = 0
@@ -56,15 +69,26 @@ public final class PlayerController: ObservableObject {
     }
 
     @Published public var volume: Float = 1.0 {
-        didSet { player.volume = isMuted ? 0 : volume }
+        didSet {
+            let effective = isMuted ? 0 : volume
+            player.volume = effective
+            nativePlayer?.volume = effective
+        }
     }
     @Published public var isMuted: Bool = false {
-        didSet { player.isMuted = isMuted }
+        didSet {
+            player.isMuted = isMuted
+            nativePlayer?.isMuted = isMuted
+        }
     }
     @Published public var playbackRate: Float = 1.0 {
         didSet {
             if isPlaying {
-                player.rate = playbackRate
+                if let nativePlayer {
+                    nativePlayer.setRate(playbackRate)
+                } else {
+                    player.rate = playbackRate
+                }
                 NowPlayingManager.shared.updatePlaybackState(isPlaying: true, rate: playbackRate)
             }
         }
@@ -127,8 +151,11 @@ public final class PlayerController: ObservableObject {
 
     public func load(url: URL, expectedDuration: Double? = nil, initialTime: Double? = nil) {
         cleanupItemObservers()
+        teardownFastSeekAndNative()
         seekTimeoutTask?.cancel()
         streamSeekTask?.cancel()
+        avScrubBusy = false
+        avScrubNext = nil
         isSeeking = false
         seekTargetTime = nil
         streamTimeOffset = 0
@@ -137,6 +164,8 @@ public final class PlayerController: ObservableObject {
         player.volume = 0
         let wasPlaying = self.isPlaying
         player.pause()
+        activePlayerNSView?.setNativePlaybackVisible(false)
+        activePlayerNSView?.setScrubFrame(nil)
 
         if let initTime = initialTime, initTime > 0 {
             self.pendingInitialSeekTime = initTime
@@ -169,6 +198,187 @@ public final class PlayerController: ObservableObject {
         player.play()
         isPlaying = true
         NowPlayingManager.shared.mediaItemDidChange()
+        prepareFastSeekAndPreview(for: item.asset, url: url)
+    }
+
+    /// Attempts to start in-process native playback for a local MKV/WebM parsed by `MatroskaReader`.
+    /// Returns `false` if the codecs cannot be decoded natively so the caller can fall back to `FFmpegPipeline`.
+    public func loadNativeMKV(reader: MatroskaReader) -> Bool {
+        guard let view = activePlayerNSView else { return false }
+        cleanupItemObservers()
+        teardownFastSeekAndNative()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+
+        guard let engine = NativeSampleBufferPlayer(reader: reader, displayLayer: view.nativeDisplayLayer) else {
+            return false
+        }
+
+        isUsingNativeMKV = true
+        nativePlayer = engine
+        view.setNativePlaybackVisible(true)
+        view.setScrubFrame(nil)
+
+        let vSize = engine.videoSize
+        if vSize.width > 0 && vSize.height > 0 {
+            naturalVideoSize = vSize
+        }
+        if engine.duration > 0 {
+            PlayerTimeState.shared.duration = engine.duration
+        }
+        PlayerTimeState.shared.currentTime = 0
+        engine.volume = isMuted ? 0 : volume
+        engine.isMuted = isMuted
+
+        engine.onTimeUpdate = { [weak self] seconds in
+            guard let self, !self.isSeeking else { return }
+            PlayerTimeState.shared.currentTime = seconds
+            SubtitleManager.shared.updateTime(seconds)
+            NowPlayingManager.shared.updateElapsedTime(seconds)
+        }
+        engine.onEnd = { [weak self] in
+            guard let self else { return }
+            if self.isLoopEnabled {
+                self.nativePlayer?.seek(to: 0)
+                self.nativePlayer?.play(rate: self.playbackRate)
+            } else {
+                self.isPlaying = false
+                NowPlayingManager.shared.updatePlaybackState(isPlaying: false, rate: 0.0)
+            }
+        }
+
+        installScrubEngine(for: engine.videoIndex)
+        previewSource = VideoToolboxThumbnailer(index: engine.videoIndex)
+        engine.seek(to: 0)
+        engine.play(rate: playbackRate)
+        isPlaying = true
+        NowPlayingManager.shared.mediaItemDidChange()
+        return true
+    }
+
+    private func teardownFastSeekAndNative() {
+        indexingTask?.cancel()
+        indexingTask = nil
+        scrubEngine?.stop()
+        scrubEngine = nil
+        mediaIndex = nil
+        previewSource?.cancelAll()
+        previewSource = nil
+        isScrubOverlayActive = false
+        if let nativePlayer {
+            nativePlayer.teardown()
+            self.nativePlayer = nil
+        }
+        isUsingNativeMKV = false
+    }
+
+    private func prepareFastSeekAndPreview(for asset: AVAsset, url: URL) {
+        // Immediate fallback previewer so hover scrubbing works before indexing finishes.
+        previewSource = AVAssetThumbnailer(asset: asset)
+
+        guard url.isFileURL,
+              MediaIndex.supportsDirectSampleCursor(url),
+              let urlAsset = asset as? AVURLAsset else {
+            return
+        }
+
+        indexingTask = Task.detached(priority: .utility) { [weak self] in
+            guard let index = await MediaIndex(asset: urlAsset), !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, !self.isUsingNativeMKV else { return }
+                self.installScrubEngine(for: index)
+                self.previewSource?.cancelAll()
+                self.previewSource = VideoToolboxThumbnailer(index: index)
+            }
+        }
+    }
+
+    private func installScrubEngine(for index: MediaIndex) {
+        self.mediaIndex = index
+        guard let engine = ScrubEngine(index: index) else { return }
+        engine.onFrame = { [weak self] pixelBuffer, _, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isScrubOverlayActive else { return }
+                self.activePlayerNSView?.setScrubFrame(pixelBuffer)
+            }
+        }
+        engine.setIdle(!isPlaying)
+        self.scrubEngine = engine
+    }
+
+    // MARK: - Scrubbing & Hover Preview API
+
+    /// Called when the pointer enters the timeline bar so the decoder session can warm up.
+    public func warmScrub() {
+        scrubEngine?.warm()
+    }
+
+    /// Requests a preview thumbnail for the given timeline timestamp.
+    public func requestPreview(at seconds: Double, completion: @escaping @MainActor (CGImage, Int) -> Void) {
+        previewSource?.request(seconds: seconds, completion: completion)
+    }
+
+    public func cancelPreview() {
+        previewSource?.cancelAll()
+    }
+
+    /// Active drag scrubbing: uses `ScrubEngine` for instant VideoToolbox frames when indexed,
+    /// and coalesces `AVPlayer.seek` calls so only one rough seek is in flight at a time.
+    public func scrub(to seconds: Double) {
+        let maxD = max(PlayerTimeState.shared.duration, MediaCoordinator.shared.knownDuration ?? 0)
+        let targetSec = max(0, min(seconds, maxD > 0 ? maxD : seconds))
+        isSeeking = true
+        seekTargetTime = targetSec
+        PlayerTimeState.shared.currentTime = targetSec
+        SubtitleManager.shared.handleUserSeek(to: targetSec)
+        previewSource?.spacing = 0.04
+
+        if let scrubEngine {
+            isScrubOverlayActive = true
+            scrubEngine.seek(toSeconds: targetSec)
+            return
+        }
+
+        if let nativePlayer {
+            nativePlayer.seek(to: targetSec)
+            return
+        }
+
+        coalescedAVPlayerScrub(to: max(0, targetSec - streamTimeOffset))
+    }
+
+    private func coalescedAVPlayerScrub(to relativeSeconds: Double) {
+        guard !MediaCoordinator.shared.isPipelineActive || isTimestampBuffered(relativeSeconds) else {
+            return
+        }
+        if avScrubBusy {
+            avScrubNext = relativeSeconds
+            return
+        }
+        avScrubBusy = true
+        let tol = CMTime(seconds: 0.5, preferredTimescale: 600)
+        player.seek(
+            to: CMTime(seconds: relativeSeconds, preferredTimescale: 90_000),
+            toleranceBefore: tol,
+            toleranceAfter: tol
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.avScrubBusy = false
+                if let next = self.avScrubNext {
+                    self.avScrubNext = nil
+                    self.coalescedAVPlayerScrub(to: next)
+                }
+            }
+        }
+    }
+
+    /// Ends an active drag scrub with a single exact seek and hides the scrub overlay once settled.
+    public func finishScrub(at seconds: Double) {
+        previewSource?.spacing = 0
+        avScrubNext = nil
+        scrubEngine?.settle()
+        seek(to: seconds, accurate: true)
     }
 
     /// Explicitly updates duration from metadata (FFprobe or yt-dlp) when available.
@@ -181,13 +391,25 @@ public final class PlayerController: ObservableObject {
     }
 
     public func play() {
-        player.rate = playbackRate
+        isScrubOverlayActive = false
+        activePlayerNSView?.setScrubFrame(nil)
+        scrubEngine?.setIdle(false)
+        if let nativePlayer {
+            nativePlayer.play(rate: playbackRate)
+        } else {
+            player.rate = playbackRate
+        }
         isPlaying = true
         NowPlayingManager.shared.updatePlaybackState(isPlaying: true, rate: playbackRate)
     }
 
     public func pause() {
-        player.pause()
+        if let nativePlayer {
+            nativePlayer.pause()
+        } else {
+            player.pause()
+        }
+        scrubEngine?.setIdle(true)
         isPlaying = false
         saveCurrentPosition()
         NowPlayingManager.shared.updatePlaybackState(isPlaying: false, rate: 0.0)
@@ -260,6 +482,18 @@ public final class PlayerController: ObservableObject {
             self?.seekTargetTime = nil
         }
 
+        if let nativePlayer {
+            nativePlayer.seek(to: targetSec)
+            isSeeking = false
+            seekTargetTime = nil
+            seekTimeoutTask?.cancel()
+            isScrubOverlayActive = false
+            activePlayerNSView?.setScrubFrame(nil)
+            PlayerTimeState.shared.currentTime = targetSec
+            SubtitleManager.shared.updateTime(targetSec)
+            return
+        }
+
         // Check if we must re-seek the FFmpeg pipeline:
         // 1. Target is earlier than the current stream segment start (rawRelativeSec < -0.5)
         // 2. FFmpeg is still actively remuxing/transcoding and the target isn't buffered yet.
@@ -289,6 +523,8 @@ public final class PlayerController: ObservableObject {
                 self.isSeeking = false
                 self.seekTargetTime = nil
                 self.seekTimeoutTask?.cancel()
+                self.isScrubOverlayActive = false
+                self.activePlayerNSView?.setScrubFrame(nil)
 
                 let actualSec = CMTimeGetSeconds(self.player.currentTime())
                 let settledEffective = (actualSec.isFinite && !actualSec.isNaN) ? (self.streamTimeOffset + actualSec) : targetSec
@@ -343,6 +579,17 @@ public final class PlayerController: ObservableObject {
         guard count != 0 else { return }
         if isPlaying {
             pause()
+        }
+
+        if let nativePlayer {
+            let idx = nativePlayer.videoIndex
+            let current = idx.frameIndex(at: nativePlayer.currentSeconds)
+            let nextIdx = max(0, min(idx.samples.count - 1, current + count))
+            let targetSec = idx.seconds(for: nextIdx)
+            nativePlayer.seek(to: targetSec)
+            PlayerTimeState.shared.currentTime = targetSec
+            SubtitleManager.shared.updateTime(targetSec)
+            return
         }
 
         if let item = player.currentItem,
