@@ -381,7 +381,8 @@ public final class YtDlpService: Sendable {
             }
             if let manifestURL = bestManifestURL {
                 let pinned = await pinHighestVariant(in: manifestURL)
-                if pinned != nil || await probeURL(manifestURL) {
+                let manifestLive = (pinned != nil) ? true : await probeURL(manifestURL)
+                if manifestLive {
                     let topRes = pinned?.resolution
                         ?? (bestManifestHeight > 0 ? "\(bestManifestHeight)p" : (json["resolution"] as? String ?? "Auto (Adaptive HLS)"))
                     return ExtractedMediaInfo(
