@@ -129,6 +129,77 @@ public final class YtDlpService: Sendable {
         return try await parseExtractionJSON(json, originalURL: url)
     }
 
+    /// Fetches an official HLS master manifest and returns a filtered copy keeping all
+    /// `#EXT-X-MEDIA` (audio/subtitle) lines verbatim plus only the highest-resolution
+    /// `#EXT-X-STREAM-INF` variant (breaking ties by bandwidth) so `AVPlayer` starts at
+    /// maximum quality from frame 1 with zero blurry ABR ramp-up.
+    private func pinHighestVariant(in manifestURL: URL) async -> (playlist: String, resolution: String?)? {
+        var req = URLRequest(url: manifestURL)
+        req.timeoutInterval = 5.0
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+
+        let lines = text.components(separatedBy: .newlines)
+        var headerLines: [String] = []
+        var bestEntry: (inf: String, uri: String, area: Int, bandwidth: Int, resLabel: String?)? = nil
+
+        var idx = 0
+        while idx < lines.count {
+            let line = lines[idx].trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#EXT-X-STREAM-INF:") {
+                let infLine = line
+                var uriLine: String? = nil
+                var nextIdx = idx + 1
+                while nextIdx < lines.count {
+                    let candidate = lines[nextIdx].trimmingCharacters(in: .whitespaces)
+                    if !candidate.isEmpty && !candidate.hasPrefix("#") {
+                        uriLine = candidate
+                        idx = nextIdx
+                        break
+                    }
+                    nextIdx += 1
+                }
+                if let uri = uriLine {
+                    let (area, resLabel) = parseResolution(from: infLine)
+                    let bw = parseIntAttribute("BANDWIDTH", from: infLine) ?? 0
+                    let isBetter = bestEntry.map { area > $0.area || (area == $0.area && bw > $0.bandwidth) } ?? true
+                    if isBetter {
+                        bestEntry = (inf: infLine, uri: uri, area: area, bandwidth: bw, resLabel: resLabel)
+                    }
+                }
+            } else if !line.isEmpty {
+                headerLines.append(line)
+            }
+            idx += 1
+        }
+
+        guard let best = bestEntry else { return nil }
+        let pinned = (headerLines + ["", best.inf, best.uri]).joined(separator: "\n") + "\n"
+        return (pinned, best.resLabel)
+    }
+
+    private func parseResolution(from infLine: String) -> (area: Int, label: String?) {
+        guard let range = infLine.range(of: "RESOLUTION=") else { return (0, nil) }
+        let rest = infLine[range.upperBound...]
+        let value = rest.prefix(while: { $0 != "," && $0 != " " })
+        let parts = value.split(separator: "x")
+        guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) else {
+            return (0, nil)
+        }
+        return (w * h, "\(w)x\(h)")
+    }
+
+    private func parseIntAttribute(_ key: String, from line: String) -> Int? {
+        guard let range = line.range(of: "\(key)=") else { return nil }
+        let rest = line[range.upperBound...]
+        let value = rest.prefix(while: { $0.isNumber })
+        return Int(value)
+    }
+
     private func probeURL(_ url: URL) async -> Bool {
         var req = URLRequest(url: url)
         req.httpMethod = "HEAD"
@@ -308,25 +379,29 @@ public final class YtDlpService: Sendable {
                     bestManifestURL = mURL
                 }
             }
-            if let manifestURL = bestManifestURL, await probeURL(manifestURL) {
-                let topRes = bestManifestHeight > 0 ? "\(bestManifestHeight)p" : (json["resolution"] as? String ?? "Auto (Adaptive HLS)")
-                return ExtractedMediaInfo(
-                    id: id,
-                    title: title,
-                    uploader: uploader,
-                    duration: duration,
-                    thumbnailURL: thumbURL,
-                    webpageURL: originalURL,
-                    formats: parsedFormats,
-                    selectedStreamURL: manifestURL,
-                    isDirectlyPlayable: true,
-                    needsTranscodeOrMux: false,
-                    needsPipedStream: false,
-                    resolution: topRes,
-                    subtitles: parsedSubtitles,
-                    hlsMasterPlaylist: nil,
-                    storyboard: bestStoryboard
-                )
+            if let manifestURL = bestManifestURL {
+                let pinned = await pinHighestVariant(in: manifestURL)
+                if pinned != nil || await probeURL(manifestURL) {
+                    let topRes = pinned?.resolution
+                        ?? (bestManifestHeight > 0 ? "\(bestManifestHeight)p" : (json["resolution"] as? String ?? "Auto (Adaptive HLS)"))
+                    return ExtractedMediaInfo(
+                        id: id,
+                        title: title,
+                        uploader: uploader,
+                        duration: duration,
+                        thumbnailURL: thumbURL,
+                        webpageURL: originalURL,
+                        formats: parsedFormats,
+                        selectedStreamURL: manifestURL,
+                        isDirectlyPlayable: true,
+                        needsTranscodeOrMux: false,
+                        needsPipedStream: false,
+                        resolution: topRes,
+                        subtitles: parsedSubtitles,
+                        hlsMasterPlaylist: pinned?.playlist,
+                        storyboard: bestStoryboard
+                    )
+                }
             }
         }
 
