@@ -81,14 +81,28 @@ public final class PlayerController: ObservableObject {
             nativePlayer?.isMuted = isMuted
         }
     }
+    private func effectiveAVRate(for requested: Float) -> Float {
+        if let url = currentLoadedURL, !url.isFileURL, requested > 2.0 {
+            return 2.0
+        }
+        return requested
+    }
+
     @Published public var playbackRate: Float = 1.0 {
         didSet {
-            if isPlaying {
-                if let nativePlayer {
-                    nativePlayer.setRate(playbackRate)
-                } else {
-                    player.rate = playbackRate
+            if let nativePlayer {
+                nativePlayer.setRate(playbackRate)
+            } else {
+                let effective = effectiveAVRate(for: playbackRate)
+                player.defaultRate = effective
+                if isPlaying {
+                    player.rate = effective
                 }
+                if effective < playbackRate {
+                    showHUD(message: "Streaming speed capped at 2×", iconName: "gauge.with.dots.needle.50percent")
+                }
+            }
+            if isPlaying {
                 NowPlayingManager.shared.updatePlaybackState(isPlaying: true, rate: playbackRate)
             }
         }
@@ -194,6 +208,7 @@ public final class PlayerController: ObservableObject {
         }
 
         let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .timeDomain
         item.preferredPeakBitRate = 0
         item.preferredMaximumResolution = .zero
         if !url.isFileURL {
@@ -201,11 +216,13 @@ public final class PlayerController: ObservableObject {
         }
         setupItemObservers(for: item, autoResumePlayback: wasPlaying)
 
+        let effective = effectiveAVRate(for: playbackRate)
+        player.defaultRate = effective
         player.replaceCurrentItem(with: item)
         player.actionAtItemEnd = .pause
         player.volume = isMuted ? 0 : volume
         player.isMuted = isMuted
-        player.playImmediately(atRate: playbackRate)
+        player.playImmediately(atRate: effective)
         isPlaying = true
         NowPlayingManager.shared.mediaItemDidChange()
         prepareFastSeekAndPreview(for: item.asset, url: url)
@@ -414,7 +431,9 @@ public final class PlayerController: ObservableObject {
         if let nativePlayer {
             nativePlayer.play(rate: playbackRate)
         } else {
-            player.rate = playbackRate
+            let effective = effectiveAVRate(for: playbackRate)
+            player.defaultRate = effective
+            player.playImmediately(atRate: effective)
         }
         isPlaying = true
         NowPlayingManager.shared.updatePlaybackState(isPlaying: true, rate: playbackRate)

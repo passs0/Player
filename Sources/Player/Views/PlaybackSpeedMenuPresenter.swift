@@ -49,8 +49,11 @@ public final class PlaybackSpeedMenuPresenter: NSObject {
         guard let num = sender.representedObject as? NSNumber else { return }
         let rate = num.floatValue
         PlayerController.shared.playbackRate = rate
-        let label = rate == 1.0 ? "1× (Normal)" : "\(Self.formatRate(rate))×"
-        PlayerController.shared.showHUD(message: "Playback Speed: \(label)", iconName: "gauge.with.dots.needle.50percent")
+        let isRemoteStream = PlayerController.shared.currentLoadedURL.map { !$0.isFileURL } ?? false
+        if !(isRemoteStream && rate > 2.0) {
+            let label = rate == 1.0 ? "1× (Normal)" : "\(Self.formatRate(rate))×"
+            PlayerController.shared.showHUD(message: "Playback Speed: \(label)", iconName: "gauge.with.dots.needle.50percent")
+        }
     }
 
     public static func formatRate(_ rate: Float) -> String {
