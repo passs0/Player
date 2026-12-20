@@ -17,7 +17,6 @@ public final class WindowManager: NSObject, ObservableObject {
     public weak var mainWindow: NSWindow?
     public private(set) var preFullScreenFrame: NSRect?
     public private(set) var hasAppliedInitialMediaSize: Bool = false
-    private var preMediaFrame: NSRect?
     private var currentNaturalSize: CGSize?
     private var fullScreenExitObserver: NSObjectProtocol?
     private var windowNotificationObservers: [NSObjectProtocol] = []

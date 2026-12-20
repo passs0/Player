@@ -130,6 +130,7 @@ public final class PlayerController: ObservableObject {
     private var itemBufferObserver: NSKeyValueObservation?
     private var itemKeepUpObserver: NSKeyValueObservation?
     private var itemEndObserver: NSObjectProtocol?
+    private var itemStallObserver: NSObjectProtocol?
     private var legibleOutput: AVPlayerItemLegibleOutput?
     public private(set) var videoOutput: AVPlayerItemVideoOutput?
     private lazy var legibleDelegateBridge = LegibleOutputBridge { [weak self] text in
@@ -195,14 +196,16 @@ public final class PlayerController: ObservableObject {
         let item = AVPlayerItem(url: url)
         item.preferredPeakBitRate = 0
         item.preferredMaximumResolution = .zero
+        if !url.isFileURL {
+            item.preferredForwardBufferDuration = 10.0
+        }
         setupItemObservers(for: item, autoResumePlayback: wasPlaying)
 
         player.replaceCurrentItem(with: item)
         player.actionAtItemEnd = .pause
         player.volume = isMuted ? 0 : volume
         player.isMuted = isMuted
-        player.rate = playbackRate
-        player.play()
+        player.playImmediately(atRate: playbackRate)
         isPlaying = true
         NowPlayingManager.shared.mediaItemDidChange()
         prepareFastSeekAndPreview(for: item.asset, url: url)
@@ -1155,10 +1158,21 @@ public final class PlayerController: ObservableObject {
                 if observedItem.isPlaybackLikelyToKeepUp {
                     self.isBuffering = false
                     if self.isPlaying && self.player.rate == 0 {
-                        self.player.play()
-                        self.player.rate = self.playbackRate
+                        self.player.playImmediately(atRate: self.playbackRate)
                     }
                 }
+            }
+        }
+
+        itemStallObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isPlaying else { return }
+                self.isBuffering = true
+                self.player.playImmediately(atRate: self.playbackRate)
             }
         }
 
@@ -1217,6 +1231,10 @@ public final class PlayerController: ObservableObject {
         itemBufferObserver = nil
         itemKeepUpObserver?.invalidate()
         itemKeepUpObserver = nil
+        if let stall = itemStallObserver {
+            NotificationCenter.default.removeObserver(stall)
+            itemStallObserver = nil
+        }
     }
 
     /// Synchronizes AVPlayerItem's native legible media selection group with SubtitleManager's selected track.

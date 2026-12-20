@@ -129,10 +129,9 @@ public final class YtDlpService: Sendable {
         return try await parseExtractionJSON(json, originalURL: url)
     }
 
-    /// Fetches an official HLS master manifest and returns a filtered copy keeping all
-    /// `#EXT-X-MEDIA` (audio/subtitle) lines verbatim plus only the highest-resolution
-    /// `#EXT-X-STREAM-INF` variant (breaking ties by bandwidth) so `AVPlayer` starts at
-    /// maximum quality from frame 1 with zero blurry ABR ramp-up.
+    /// Fetches an official HLS master manifest and drops tiny low-resolution variants while
+    /// keeping the top resolutions (so `AVPlayer` starts sharp without blurry ABR ramp-up AND
+    /// still has clean fallback tiers if bandwidth dips or a CDN chunk stalls mid-video).
     private func pinHighestVariant(in manifestURL: URL) async -> (playlist: String, resolution: String?)? {
         var req = URLRequest(url: manifestURL)
         req.timeoutInterval = 5.0
@@ -145,7 +144,7 @@ public final class YtDlpService: Sendable {
 
         let lines = text.components(separatedBy: .newlines)
         var headerLines: [String] = []
-        var bestEntry: (inf: String, uri: String, area: Int, bandwidth: Int, resLabel: String?)? = nil
+        var variants: [(inf: String, uri: String, width: Int, height: Int, bandwidth: Int)] = []
 
         var idx = 0
         while idx < lines.count {
@@ -164,12 +163,9 @@ public final class YtDlpService: Sendable {
                     nextIdx += 1
                 }
                 if let uri = uriLine {
-                    let (area, resLabel) = parseResolution(from: infLine)
+                    let dims = parseDimensions(from: infLine)
                     let bw = parseIntAttribute("BANDWIDTH", from: infLine) ?? 0
-                    let isBetter = bestEntry.map { area > $0.area || (area == $0.area && bw > $0.bandwidth) } ?? true
-                    if isBetter {
-                        bestEntry = (inf: infLine, uri: uri, area: area, bandwidth: bw, resLabel: resLabel)
-                    }
+                    variants.append((inf: infLine, uri: uri, width: dims.w, height: dims.h, bandwidth: bw))
                 }
             } else if !line.isEmpty {
                 headerLines.append(line)
@@ -177,20 +173,41 @@ public final class YtDlpService: Sendable {
             idx += 1
         }
 
-        guard let best = bestEntry else { return nil }
-        let pinned = (headerLines + ["", best.inf, best.uri]).joined(separator: "\n") + "\n"
-        return (pinned, best.resLabel)
+        guard !variants.isEmpty else { return nil }
+        // Keep the highest-bitrate variant per resolution, sorted highest to lowest.
+        var bestByHeight: [Int: (inf: String, uri: String, width: Int, height: Int, bandwidth: Int)] = [:]
+        for v in variants {
+            if let existing = bestByHeight[v.height] {
+                if v.bandwidth > existing.bandwidth { bestByHeight[v.height] = v }
+            } else {
+                bestByHeight[v.height] = v
+            }
+        }
+        let sorted = bestByHeight.values.sorted {
+            $0.height != $1.height ? $0.height > $1.height : $0.bandwidth > $1.bandwidth
+        }
+        // Keep top 3 unique resolutions (e.g. 4K, 1440p, 1080p/720p) for sharp start + stall resilience.
+        let kept = Array(sorted.prefix(3))
+        var outLines = headerLines
+        outLines.append("")
+        for v in kept {
+            outLines.append(v.inf)
+            outLines.append(v.uri)
+        }
+        let top = kept[0]
+        let resLabel = (top.width > 0 && top.height > 0) ? "\(top.width)x\(top.height)" : nil
+        return (outLines.joined(separator: "\n") + "\n", resLabel)
     }
 
-    private func parseResolution(from infLine: String) -> (area: Int, label: String?) {
-        guard let range = infLine.range(of: "RESOLUTION=") else { return (0, nil) }
+    private func parseDimensions(from infLine: String) -> (w: Int, h: Int) {
+        guard let range = infLine.range(of: "RESOLUTION=") else { return (0, 0) }
         let rest = infLine[range.upperBound...]
         let value = rest.prefix(while: { $0 != "," && $0 != " " })
         let parts = value.split(separator: "x")
         guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) else {
-            return (0, nil)
+            return (0, 0)
         }
-        return (w * h, "\(w)x\(h)")
+        return (w, h)
     }
 
     private func parseIntAttribute(_ key: String, from line: String) -> Int? {

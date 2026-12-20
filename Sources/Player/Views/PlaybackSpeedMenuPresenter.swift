@@ -8,7 +8,7 @@ import Foundation
 public final class PlaybackSpeedMenuPresenter: NSObject {
     public static let shared = PlaybackSpeedMenuPresenter()
 
-    public static let availableRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+    public static let availableRates: [Float] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0]
 
     private override init() {
         super.init()
@@ -57,8 +57,8 @@ public final class PlaybackSpeedMenuPresenter: NSObject {
         let rounded = (rate * 100).rounded() / 100
         if rounded.truncatingRemainder(dividingBy: 1) == 0 {
             return "\(Int(rounded))"
-        } else {
-            return String(format: "%.2g", rounded)
         }
+        let s = String(format: "%.2f", rounded)
+        return s.hasSuffix("0") ? String(s.dropLast()) : s
     }
 }
