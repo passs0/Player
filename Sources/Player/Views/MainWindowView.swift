@@ -1,14 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Minimalist Liquid Glass Main Window (macOS 26+)
+/// Minimalist QuickTime-style Main Window
 public struct MainWindowView: View {
-    public static var idleNSBackgroundColor: NSColor {
-        .windowBackgroundColor
-    }
-    public static var idleBackgroundColor: Color {
-        Color(nsColor: .windowBackgroundColor)
-    }
 
     @StateObject private var coordinator = MediaCoordinator.shared
     @StateObject private var playerController = PlayerController.shared
@@ -84,7 +78,7 @@ public struct MainWindowView: View {
 
     private var mainContent: some View {
         ZStack(alignment: .center) {
-            (coordinator.state == .idle ? MainWindowView.idleBackgroundColor : Color.black)
+            (coordinator.state == .idle ? Color.clear : Color.black)
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.25), value: coordinator.state == .idle)
 
@@ -162,46 +156,9 @@ private struct WindowGlassAccessor: NSViewRepresentable {
         DispatchQueue.main.async {
             guard let window = nsView.window else { return }
             WindowManager.shared.register(window: window)
-            window.isOpaque = true
-            window.backgroundColor = isIdle ? .windowBackgroundColor : .black
-            window.appearance = isIdle ? nil : NSAppearance(named: .darkAqua)
-            window.hasShadow = true
-            window.titlebarAppearsTransparent = true
-            window.titlebarSeparatorStyle = .none
-            window.titleVisibility = .hidden
-            window.tabbingMode = .disallowed
-            window.styleMask.insert([.titled, .closable, .miniaturizable, .fullSizeContentView])
-            if isIdle {
-                window.styleMask.remove(.resizable)
-                window.standardWindowButton(.zoomButton)?.isEnabled = false
-            } else {
-                window.styleMask.insert(.resizable)
-                window.standardWindowButton(.zoomButton)?.isEnabled = true
-            }
-            window.isMovableByWindowBackground = isIdle
-
-            // Do not alter layers or titlebars during Full Screen transitions
-            guard !WindowManager.shared.isTransitioningFullScreen else { return }
-
-            let isFS = window.styleMask.contains(.fullScreen)
+            WindowManager.shared.applyChrome(isIdle: isIdle)
             window.contentView?.wantsLayer = true
             window.contentView?.layer?.masksToBounds = true
-
-            // Clear any AppKit titlebar materials or visual effect backdrops so the window is 100% unified
-            if !isFS, let titlebar = window.standardWindowButton(.closeButton)?.superview {
-                titlebar.wantsLayer = true
-                titlebar.layer?.backgroundColor = NSColor.clear.cgColor
-                if let container = titlebar.superview {
-                    container.wantsLayer = true
-                    container.layer?.backgroundColor = NSColor.clear.cgColor
-                    for sub in container.subviews {
-                        if let effect = sub as? NSVisualEffectView {
-                            effect.isHidden = true
-                            effect.alphaValue = 0.0
-                        }
-                    }
-                }
-            }
         }
     }
 }

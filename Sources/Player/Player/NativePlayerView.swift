@@ -244,14 +244,8 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
             }
             return
         }
-        win.isOpaque = true
-        win.backgroundColor = .black
-        win.appearance = NSAppearance(named: .darkAqua)
-        win.hasShadow = true
-        win.isMovableByWindowBackground = false
-        win.titlebarAppearsTransparent = true
-        win.titleVisibility = .hidden
-        win.styleMask.insert([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
+        WindowManager.shared.register(window: win)
+        WindowManager.shared.applyChrome(isIdle: false)
         PlayerController.shared.activePlayerNSView = self
 
         NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)

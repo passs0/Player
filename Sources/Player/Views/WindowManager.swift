@@ -43,14 +43,42 @@ public final class WindowManager: NSObject, ObservableObject {
         window.tabbingMode = .disallowed
         window.styleMask.insert([.titled, .closable, .miniaturizable, .fullSizeContentView])
         window.collectionBehavior = [.fullScreenPrimary, .managed]
+        window.hasShadow = true
+        window.isOpaque = true
         window.isMovableByWindowBackground = true
         window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.titleVisibility = .hidden
         window.title = "Player"
         if MediaCoordinator.shared.state == .idle {
             transitionToWelcome(animated: false)
         } else {
+            applyChrome(isIdle: false)
+        }
+    }
+
+    /// Single source of truth for main window chrome across welcome, audio, and video modes.
+    public func applyChrome(isIdle: Bool) {
+        guard let window = mainWindow, !isTransitioningFullScreen else { return }
+        window.isOpaque = true
+        window.hasShadow = true
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.titleVisibility = .hidden
+        window.tabbingMode = .disallowed
+        window.isMovableByWindowBackground = true
+        window.styleMask.insert([.titled, .closable, .miniaturizable, .fullSizeContentView])
+
+        if isIdle {
+            window.backgroundColor = .windowBackgroundColor
+            window.appearance = nil
+            window.styleMask.remove(.resizable)
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
+        } else {
+            window.backgroundColor = .black
+            window.appearance = NSAppearance(named: .darkAqua)
             window.styleMask.insert(.resizable)
+            window.standardWindowButton(.zoomButton)?.isEnabled = true
         }
     }
 
@@ -167,13 +195,7 @@ public final class WindowManager: NSObject, ObservableObject {
             window.contentMinSize = Self.videoMinSize
             window.maxSize = CGSize(width: 10000, height: 10000)
             window.contentMaxSize = CGSize(width: 10000, height: 10000)
-            window.tabbingMode = .disallowed
-        window.styleMask.insert([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-        window.standardWindowButton(.zoomButton)?.isEnabled = true
-        window.backgroundColor = .black
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
+            applyChrome(isIdle: false)
 
             let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let maxW = screen.width * 0.82
@@ -260,15 +282,9 @@ public final class WindowManager: NSObject, ObservableObject {
         window.contentMinSize = Self.welcomeDefaultSize
         window.maxSize = Self.welcomeDefaultSize
         window.contentMaxSize = Self.welcomeDefaultSize
-        window.tabbingMode = .disallowed
-        window.styleMask.insert([.titled, .closable, .miniaturizable, .fullSizeContentView])
-        window.styleMask.remove(.resizable)
-        window.standardWindowButton(.zoomButton)?.isEnabled = false
-        window.backgroundColor = .windowBackgroundColor
-        window.appearance = nil
+        applyChrome(isIdle: true)
         window.representedURL = nil
         window.title = "Player"
-        window.titleVisibility = .hidden
         updateTitlebarVisibility(visible: true, animated: animated)
 
         let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
