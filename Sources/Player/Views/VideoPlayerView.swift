@@ -20,8 +20,6 @@ public struct VideoPlayerView: View {
     @State private var isHoveringOverControls = false
     @State private var hideTimer: Task<Void, Never>?
     @State private var isFullScreen = false
-    @State private var transientFeedbackIcon: String? = nil
-    @State private var transientFeedbackOpacity: Double = 0.0
     @State private var isDropTargeted = false
     @State private var recentDocuments: [URL] = []
 
@@ -141,7 +139,6 @@ public struct VideoPlayerView: View {
                         .onTapGesture(count: 1) {
                             playerController.togglePlayPause()
                             registerUserActivity()
-                            showTransientFeedback(isPlaying: playerController.isPlaying)
                         }
                 }
 
@@ -150,27 +147,7 @@ public struct VideoPlayerView: View {
                     subtitlesOverlay(viewportSize: geo.size)
                 }
 
-                // Layer 4: Transient Play / Pause Center Flash Indicator
-                if !isAudioMode, let icon = transientFeedbackIcon, transientFeedbackOpacity > 0 {
-                    ZStack {
-                        Circle()
-                            .fill(Color.black.opacity(0.60))
-                            .frame(width: 76, height: 76)
-                            .overlay(
-                                Image(systemName: icon)
-                                    .font(.system(size: 32, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .offset(x: icon == "play.fill" ? 3 : 0)
-                            )
-                            .shadow(color: .black.opacity(0.35), radius: 18)
-                    }
-                    .opacity(transientFeedbackOpacity)
-                    .scaleEffect(transientFeedbackOpacity > 0 ? 1.0 : 0.85)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.72), value: transientFeedbackOpacity)
-                    .allowsHitTesting(false)
-                }
-
-                // Layer 5: Controls Overlay (The Single QuickTime Floating HUD in Video; Clean Card in Audio)
+                // Layer 4: Controls Overlay (The Single QuickTime Floating HUD in Video; Clean Card in Audio)
                 if !isAudioMode {
                     VStack {
                         Spacer()
@@ -402,7 +379,6 @@ public struct VideoPlayerView: View {
                 ) {
                     playerController.togglePlayPause()
                     registerUserActivity()
-                    showTransientFeedback(isPlaying: playerController.isPlaying)
                 }
 
                 HUDIconButton(
@@ -561,20 +537,7 @@ public struct VideoPlayerView: View {
         return "speaker.wave.3.fill"
     }
 
-    // MARK: - Activity & Transient Feedback
-
-    private func showTransientFeedback(isPlaying: Bool) {
-        transientFeedbackIcon = isPlaying ? "play.fill" : "pause.fill"
-        transientFeedbackOpacity = 1.0
-        Task {
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            await MainActor.run {
-                withAnimation(.easeOut(duration: 0.25)) {
-                    transientFeedbackOpacity = 0.0
-                }
-            }
-        }
-    }
+    // MARK: - Activity Tracking
 
     private func registerUserActivity() {
         if !showControls {
