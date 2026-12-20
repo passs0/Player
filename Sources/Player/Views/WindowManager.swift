@@ -284,18 +284,37 @@ public final class WindowManager: NSObject, ObservableObject {
         window.title = title ?? (url?.deletingPathExtension().lastPathComponent ?? "Player")
     }
 
-    /// Fades the titlebar in or out with QuickTime-style timing.
+    /// Fades the entire titlebar container (traffic lights, title, and bar backdrop) in or out with QuickTime-style timing.
     public func updateTitlebarVisibility(visible: Bool, animated: Bool = true) {
         guard let window = mainWindow, !window.styleMask.contains(.fullScreen) else { return }
-        guard let titlebar = window.standardWindowButton(.closeButton)?.superview else { return }
+        guard let titlebarView = window.standardWindowButton(.closeButton)?.superview else { return }
+        let titlebarContainer = titlebarView.superview ?? titlebarView
         let targetAlpha: CGFloat = visible ? 1.0 : 0.0
+        window.titleVisibility = visible ? .visible : .hidden
+
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        if visible {
+            titlebarContainer.isHidden = false
+            for type in buttons { window.standardWindowButton(type)?.isHidden = false }
+        }
+
         if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.22
-                titlebar.animator().alphaValue = targetAlpha
-            }
+                titlebarContainer.animator().alphaValue = targetAlpha
+            }, completionHandler: {
+                if !visible {
+                    Task { @MainActor in
+                        guard titlebarContainer.alphaValue <= 0.01 else { return }
+                        titlebarContainer.isHidden = true
+                        for type in buttons { window.standardWindowButton(type)?.isHidden = true }
+                    }
+                }
+            })
         } else {
-            titlebar.alphaValue = targetAlpha
+            titlebarContainer.alphaValue = targetAlpha
+            titlebarContainer.isHidden = !visible
+            for type in buttons { window.standardWindowButton(type)?.isHidden = !visible }
         }
     }
 
