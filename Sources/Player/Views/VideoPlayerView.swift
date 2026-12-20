@@ -1273,7 +1273,8 @@ private struct TimelineScrubberBar: View {
                                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                                 .foregroundColor(.white)
                                 .frame(width: bubbleWidth, height: 22)
-                                .background(Color.black.opacity(0.88))
+                                .background(.ultraThinMaterial)
+                                .environment(\.colorScheme, .dark)
                         }
                         .frame(width: bubbleWidth, height: bubbleHeight)
                         .clipShape(RoundedRectangle(cornerRadius: hasImage ? 7 : 6, style: .continuous))

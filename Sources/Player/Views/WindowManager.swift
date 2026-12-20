@@ -297,7 +297,8 @@ public final class WindowManager: NSObject, ObservableObject {
             .compactMap { window.standardWindowButton($0) }
         let targetAlpha: CGFloat = visible ? 1.0 : 0.0
         guard buttons.contains(where: { abs($0.alphaValue - targetAlpha) > 0.001 }) else { return }
-        if animated {
+        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldAnimate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.22
                 for button in buttons {
