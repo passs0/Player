@@ -134,7 +134,7 @@ public final class YtDlpService: Sendable {
     /// still has clean fallback tiers if bandwidth dips or a CDN chunk stalls mid-video).
     private func pinHighestVariant(in manifestURL: URL) async -> (playlist: String, resolution: String?)? {
         var req = URLRequest(url: manifestURL)
-        req.timeoutInterval = 5.0
+        req.timeoutInterval = 10.0
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: req),
               let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
@@ -220,7 +220,7 @@ public final class YtDlpService: Sendable {
     private func probeURL(_ url: URL) async -> Bool {
         var req = URLRequest(url: url)
         req.httpMethod = "HEAD"
-        req.timeoutInterval = 3.5
+        req.timeoutInterval = 10.0
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", forHTTPHeaderField: "User-Agent")
         do {
             let (_, response) = try await URLSession.shared.data(for: req)
@@ -398,7 +398,13 @@ public final class YtDlpService: Sendable {
             }
             if let manifestURL = bestManifestURL {
                 let pinned = await pinHighestVariant(in: manifestURL)
-                let manifestLive = (pinned != nil) ? true : await probeURL(manifestURL)
+                let isGoogleVideo = manifestURL.host?.contains("googlevideo.com") == true
+                let manifestLive: Bool
+                if pinned != nil || isGoogleVideo {
+                    manifestLive = true
+                } else {
+                    manifestLive = await probeURL(manifestURL)
+                }
                 if manifestLive {
                     let topRes = pinned?.resolution
                         ?? (bestManifestHeight > 0 ? "\(bestManifestHeight)p" : (json["resolution"] as? String ?? "Auto (Adaptive HLS)"))

@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$SCRIPT_DIR"
 
 APP_NAME="Player"
-VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SCRIPT_DIR/Resources/Info.plist" 2>/dev/null || echo "1.8.0")
+VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SCRIPT_DIR/Resources/Info.plist" 2>/dev/null || echo "1.8.1")
 DMG_NAME="Player-v${VERSION}.dmg"
 STAGING_DIR="/tmp/player_dmg_staging"
 RW_DMG="/tmp/player_rw.dmg"

@@ -895,7 +895,7 @@ public final class MediaCoordinator: ObservableObject {
                 self.state = .ready(fallbackStrategy)
                 self.log("✨ Seamlessly recovered playback via online piped bridge.", level: .success)
             } catch {
-                self.state = .error("Stream playback failed: \(error)")
+                self.state = .error("Stream playback failed: \(error.localizedDescription)")
                 self.log("❌ Stream recovery failed: \(error.localizedDescription)", level: .error)
             }
         }

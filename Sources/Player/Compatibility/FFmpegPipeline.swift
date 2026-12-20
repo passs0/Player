@@ -485,8 +485,8 @@ public final class FFmpegPipeline: @unchecked Sendable {
             self.activeProcess = ffmpegProc
         }
 
-        // Wait for first segment to be written
-        let ready = await waitForFirstSegment(playlistURL: playlistFile, timeout: 30.0)
+        // Wait for first segment to be written (generous timeout for cold yt-dlp + ffmpeg startup)
+        let ready = await waitForFirstSegment(playlistURL: playlistFile, timeout: 60.0)
         guard ready else {
             stop()
             throw FFmpegPipelineError.timedOutWaitingForPlaylist
