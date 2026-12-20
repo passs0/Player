@@ -318,11 +318,10 @@ public final class YtDlpService: Sendable {
                 let acodec = item["acodec"] as? String ?? "none"
                 let fId = item["format_id"] as? String ?? ""
 
-                // Apple-compatible H.264, HEVC, VP9, or hardware-supported AV1 video stream
-                let isAVCOrHEVC = vcodec.contains("avc") || vcodec.contains("h264") || vcodec.contains("hev") || vcodec.contains("hvc")
-                let isVP9 = vcodec.contains("vp09") || vcodec.contains("vp9")
-                let isAV1Supported = vcodec.contains("av01") && VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
-                if vcodec != "none" && (isAVCOrHEVC || isVP9 || isAV1Supported) {
+                // Restrict direct HLS master playlists to H.264 / HEVC.
+                // YouTube's VP9 HLS uses multi-range `/slices=` fMP4 URLs that stall AVPlayer after segment 0;
+                // higher-res VP9/AV1 streams fall through to FFmpegPipeline's clean local fMP4 HLS remux instead.
+                if vcodec != "none" && (vcodec.contains("avc") || vcodec.contains("h264") || vcodec.contains("hev") || vcodec.contains("hvc")) {
                     let w = item["width"] as? Int ?? 1920
                     let h = item["height"] as? Int ?? 1080
                     let tbr = item["tbr"] as? Double ?? 2500.0

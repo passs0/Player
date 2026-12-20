@@ -1,4 +1,6 @@
+import CoreMedia
 import Foundation
+import VideoToolbox
 
 public struct PipelineStats: Sendable {
     public let fps: Double
@@ -363,10 +365,13 @@ public final class FFmpegPipeline: @unchecked Sendable {
         // yt-dlp extraction process outputting to pipe:
         let ytProc = Process()
         ytProc.executableURL = URL(fileURLWithPath: ytPath)
+        let formatSort = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+            ? "lang,res,fps,hdr,tbr,codec"
+            : "lang,res,fps,hdr,tbr,codec:vp9:h264"
         var ytArgs = [
             "-o", "-",
             "--ffmpeg-location", ffmpegPath,
-            "--format-sort", "lang,res,fps,hdr,tbr,codec",
+            "--format-sort", formatSort,
             "-f", "bestvideo+(bestaudio[format_id!*=dub][format_note!*=dub]/bestaudio[format_id!*=dub]/bestaudio)/best",
             "--merge-output-format", "mkv",
             "--no-playlist",
