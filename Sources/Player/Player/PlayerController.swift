@@ -149,7 +149,11 @@ public final class PlayerController: ObservableObject {
         }
     }
 
+    /// Currently loaded media URL, used to prevent duplicate reloads when `activePlayableURL` updates after a pipeline seek.
+    public private(set) var currentLoadedURL: URL? = nil
+
     public func load(url: URL, expectedDuration: Double? = nil, initialTime: Double? = nil) {
+        currentLoadedURL = url
         cleanupItemObservers()
         teardownFastSeekAndNative()
         seekTimeoutTask?.cancel()
@@ -188,6 +192,8 @@ public final class PlayerController: ObservableObject {
         }
 
         let item = AVPlayerItem(url: url)
+        item.preferredPeakBitRate = 0
+        item.preferredMaximumResolution = .zero
         setupItemObservers(for: item, autoResumePlayback: wasPlaying)
 
         player.replaceCurrentItem(with: item)
@@ -556,8 +562,13 @@ public final class PlayerController: ObservableObject {
         }
 
         let item = AVPlayerItem(url: url)
+        item.preferredPeakBitRate = 0
+        item.preferredMaximumResolution = .zero
         setupItemObservers(for: item, autoResumePlayback: true)
 
+        currentLoadedURL = url
+        avScrubBusy = false
+        avScrubNext = nil
         player.replaceCurrentItem(with: item)
         player.actionAtItemEnd = .pause
         player.volume = isMuted ? 0 : volume
@@ -565,6 +576,9 @@ public final class PlayerController: ObservableObject {
         player.rate = playbackRate
         player.play()
         isPlaying = true
+        self.isSeeking = false
+        self.seekTargetTime = nil
+        self.seekTimeoutTask?.cancel()
     }
 
     public func seekRelative(seconds: Double) {

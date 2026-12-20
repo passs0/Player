@@ -840,8 +840,8 @@ public final class MediaCoordinator: ObservableObject {
                 if let strategy = activeStrategy, case .onlineTranscode = strategy {
                     // Video platform stream (YouTube, Vimeo, etc.)
                     let session = try await ffmpegPipeline.startOnlinePipedSession(webURL: webURL, seekTime: targetSeconds)
-                    self.activePlayableURL = session.url
                     PlayerController.shared.loadStreamFromSeek(url: session.url, expectedDuration: knownD, timeOffset: session.actualStartTime)
+                    self.activePlayableURL = session.url
                     log("✨ Online stream fast-forwarded to \(formatSeconds(session.actualStartTime)).", level: .success)
                 } else {
                     let mode: PipelineMode

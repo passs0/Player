@@ -288,6 +288,48 @@ public final class YtDlpService: Sendable {
             }
         }
 
+        // 1b. Official HLS master manifest (`manifest_url`) provided by the platform (YouTube, Twitch, etc.).
+        // AVPlayer streams directly from the platform's RFC-8216 manifest with
+        // native segment random access (instant seeking to any timestamp), adaptive quality up to 4K,
+        // and zero ffmpeg piping or temp segment files.
+        if let rawFormats = json["formats"] as? [[String: Any]] {
+            var bestManifestURL: URL? = nil
+            var bestManifestHeight = -1
+            for item in rawFormats {
+                guard let mStr = item["manifest_url"] as? String,
+                      let mURL = URL(string: mStr),
+                      let scheme = mURL.scheme?.lowercased(),
+                      scheme == "https" || scheme == "http" else { continue }
+                let proto = (item["protocol"] as? String)?.lowercased() ?? ""
+                guard proto.contains("m3u8") || mStr.contains("hls") else { continue }
+                let h = item["height"] as? Int ?? 0
+                if h > bestManifestHeight {
+                    bestManifestHeight = h
+                    bestManifestURL = mURL
+                }
+            }
+            if let manifestURL = bestManifestURL, await probeURL(manifestURL) {
+                let topRes = bestManifestHeight > 0 ? "\(bestManifestHeight)p" : (json["resolution"] as? String ?? "Auto (Adaptive HLS)")
+                return ExtractedMediaInfo(
+                    id: id,
+                    title: title,
+                    uploader: uploader,
+                    duration: duration,
+                    thumbnailURL: thumbURL,
+                    webpageURL: originalURL,
+                    formats: parsedFormats,
+                    selectedStreamURL: manifestURL,
+                    isDirectlyPlayable: true,
+                    needsTranscodeOrMux: false,
+                    needsPipedStream: false,
+                    resolution: topRes,
+                    subtitles: parsedSubtitles,
+                    hlsMasterPlaylist: nil,
+                    storyboard: bestStoryboard
+                )
+            }
+        }
+
         // Determine the highest video resolution available across ALL extracted formats
         // (including DASH VP9/AV1 1440p/4K/8K streams) so we never downgrade to a lower HLS variant.
         var maxAvailableHeight = 0
