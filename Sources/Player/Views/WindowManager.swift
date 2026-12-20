@@ -45,6 +45,7 @@ public final class WindowManager: NSObject, ObservableObject {
         window.collectionBehavior = [.fullScreenPrimary, .managed]
         window.isMovableByWindowBackground = true
         window.titlebarAppearsTransparent = true
+        window.titleVisibility = MediaCoordinator.shared.state == .idle ? .visible : .hidden
         window.title = "Player"
         if MediaCoordinator.shared.state == .idle {
             transitionToWelcome(animated: false)
@@ -169,8 +170,10 @@ public final class WindowManager: NSObject, ObservableObject {
             window.tabbingMode = .disallowed
         window.styleMask.insert([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         window.standardWindowButton(.zoomButton)?.isEnabled = true
-            window.backgroundColor = .black
-            window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = .black
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
 
             let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let maxW = screen.width * 0.82
@@ -265,6 +268,7 @@ public final class WindowManager: NSObject, ObservableObject {
         window.appearance = nil
         window.representedURL = nil
         window.title = "Player"
+        window.titleVisibility = .visible
         updateTitlebarVisibility(visible: true, animated: animated)
 
         let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -284,37 +288,26 @@ public final class WindowManager: NSObject, ObservableObject {
         window.title = title ?? (url?.deletingPathExtension().lastPathComponent ?? "Player")
     }
 
-    /// Fades the entire titlebar container (traffic lights, title, and bar backdrop) in or out with QuickTime-style timing.
+    /// Fades only the close/minimize/zoom traffic lights in or out with the player controls.
+    /// With `titlebarAppearsTransparent = true` and `titleVisibility = .hidden`, no dark titlebar
+    /// strip or text hangs over the video in windowed mode.
     public func updateTitlebarVisibility(visible: Bool, animated: Bool = true) {
         guard let window = mainWindow, !window.styleMask.contains(.fullScreen) else { return }
-        guard let titlebarView = window.standardWindowButton(.closeButton)?.superview else { return }
-        let titlebarContainer = titlebarView.superview ?? titlebarView
+        let buttons: [NSButton] = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
         let targetAlpha: CGFloat = visible ? 1.0 : 0.0
-        window.titleVisibility = visible ? .visible : .hidden
-
-        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
-        if visible {
-            titlebarContainer.isHidden = false
-            for type in buttons { window.standardWindowButton(type)?.isHidden = false }
-        }
-
+        guard buttons.contains(where: { abs($0.alphaValue - targetAlpha) > 0.001 }) else { return }
         if animated {
-            NSAnimationContext.runAnimationGroup({ ctx in
+            NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.22
-                titlebarContainer.animator().alphaValue = targetAlpha
-            }, completionHandler: {
-                if !visible {
-                    Task { @MainActor in
-                        guard titlebarContainer.alphaValue <= 0.01 else { return }
-                        titlebarContainer.isHidden = true
-                        for type in buttons { window.standardWindowButton(type)?.isHidden = true }
-                    }
+                for button in buttons {
+                    button.animator().alphaValue = targetAlpha
                 }
-            })
+            }
         } else {
-            titlebarContainer.alphaValue = targetAlpha
-            titlebarContainer.isHidden = !visible
-            for type in buttons { window.standardWindowButton(type)?.isHidden = !visible }
+            for button in buttons {
+                button.alphaValue = targetAlpha
+            }
         }
     }
 

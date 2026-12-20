@@ -250,7 +250,7 @@ public final class NativePlayerNSView: NSView, AVPictureInPictureControllerDeleg
         win.hasShadow = true
         win.isMovableByWindowBackground = false
         win.titlebarAppearsTransparent = true
-        win.titleVisibility = .visible
+        win.titleVisibility = .hidden
         win.styleMask.insert([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         PlayerController.shared.activePlayerNSView = self
 
