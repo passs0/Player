@@ -353,7 +353,7 @@ public final class FFmpegPipeline: @unchecked Sendable {
 
         _ = try? streamingServer.start(serving: tempDir)
         let playlistFile = tempDir.appendingPathComponent("playlist.m3u8")
-        let segmentPattern = tempDir.appendingPathComponent("segment_%03d.ts").path
+        let segmentPattern = tempDir.appendingPathComponent("segment_%03d.m4s").path
 
         var env = ProcessInfo.processInfo.environment
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -410,9 +410,13 @@ public final class FFmpegPipeline: @unchecked Sendable {
         if let af = onlineDialogueFilter {
             ffmpegArgs.append(contentsOf: ["-af", af])
         }
+        // Use fMP4 HLS segments so `-c:v copy` preserves H.264, HEVC, VP9, and AV1 (4K/8K)
+        // without dropping the video stream (MPEG-TS cannot carry VP9 or AV1).
         ffmpegArgs.append(contentsOf: [
             "-avoid_negative_ts", "make_zero",
             "-f", "hls",
+            "-hls_segment_type", "fmp4",
+            "-hls_fmp4_init_filename", "init.mp4",
             "-hls_playlist_type", "event",
             "-hls_time", "2",
             "-hls_list_size", "0",

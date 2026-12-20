@@ -1,4 +1,6 @@
+import CoreMedia
 import Foundation
+import VideoToolbox
 
 public struct ExtractedFormat: Identifiable, Hashable, Sendable {
     public var id: String { formatId }
@@ -284,8 +286,11 @@ public final class YtDlpService: Sendable {
                 let acodec = item["acodec"] as? String ?? "none"
                 let fId = item["format_id"] as? String ?? ""
 
-                // Apple-compatible H.264 / AVC or HEVC video stream
-                if vcodec != "none" && (vcodec.contains("avc") || vcodec.contains("h264") || vcodec.contains("hev") || vcodec.contains("hvc")) {
+                // Apple-compatible H.264, HEVC, VP9, or hardware-supported AV1 video stream
+                let isAVCOrHEVC = vcodec.contains("avc") || vcodec.contains("h264") || vcodec.contains("hev") || vcodec.contains("hvc")
+                let isVP9 = vcodec.contains("vp09") || vcodec.contains("vp9")
+                let isAV1Supported = vcodec.contains("av01") && VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+                if vcodec != "none" && (isAVCOrHEVC || isVP9 || isAV1Supported) {
                     let w = item["width"] as? Int ?? 1920
                     let h = item["height"] as? Int ?? 1080
                     let tbr = item["tbr"] as? Double ?? 2500.0
