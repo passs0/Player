@@ -163,12 +163,12 @@ private struct WindowGlassAccessor: NSViewRepresentable {
             guard let window = nsView.window else { return }
             WindowManager.shared.register(window: window)
             window.isOpaque = true
-            window.backgroundColor = isIdle ? MainWindowView.idleNSBackgroundColor : .black
+            window.backgroundColor = isIdle ? .windowBackgroundColor : .black
             window.appearance = isIdle ? nil : NSAppearance(named: .darkAqua)
             window.hasShadow = true
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
-            window.titleVisibility = isIdle ? .hidden : .visible
+            window.titleVisibility = .hidden
             window.tabbingMode = .disallowed
             window.styleMask.insert([.titled, .closable, .miniaturizable, .fullSizeContentView])
             if isIdle {

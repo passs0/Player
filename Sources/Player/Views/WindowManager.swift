@@ -45,7 +45,7 @@ public final class WindowManager: NSObject, ObservableObject {
         window.collectionBehavior = [.fullScreenPrimary, .managed]
         window.isMovableByWindowBackground = true
         window.titlebarAppearsTransparent = true
-        window.titleVisibility = MediaCoordinator.shared.state == .idle ? .visible : .hidden
+        window.titleVisibility = .hidden
         window.title = "Player"
         if MediaCoordinator.shared.state == .idle {
             transitionToWelcome(animated: false)
@@ -268,7 +268,7 @@ public final class WindowManager: NSObject, ObservableObject {
         window.appearance = nil
         window.representedURL = nil
         window.title = "Player"
-        window.titleVisibility = .visible
+        window.titleVisibility = .hidden
         updateTitlebarVisibility(visible: true, animated: animated)
 
         let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
