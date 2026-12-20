@@ -165,8 +165,6 @@ public final class NativeAppKitSlider: NSSlider {
         super.mouseDown(with: event)
         isTrackingMouse = false
         onEditingChanged?(false)
-        if !bounds.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) {
-            onHoverChanged?(nil, 0)
-        }
+        onHoverChanged?(nil, 0)
     }
 }

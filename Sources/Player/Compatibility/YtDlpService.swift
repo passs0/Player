@@ -254,8 +254,21 @@ public final class YtDlpService: Sendable {
             )
         }
 
+        // Determine the highest video resolution available across ALL extracted formats
+        // (including DASH VP9/AV1 1440p/4K/8K streams) so we never downgrade to a lower HLS variant.
+        var maxAvailableHeight = 0
+        if let rawFormats = json["formats"] as? [[String: Any]] {
+            for item in rawFormats {
+                let vcodec = item["vcodec"] as? String ?? "none"
+                guard vcodec != "none" else { continue }
+                if let h = item["height"] as? Int, h > maxAvailableHeight {
+                    maxAvailableHeight = h
+                }
+            }
+        }
+
         // 2. Multi-variant HLS formats available (YouTube, Vimeo, Twitch, etc.)
-        // By compiling a master playlist combining native Apple-compatible AVC/H.264 video variants
+        // By compiling a master playlist combining native Apple-compatible video variants
         // and native AAC audio tracks, AVPlayer can stream directly from CDN nodes with full line speed,
         // adaptive bitrate, zero CPU transcode overhead, and instant timeline scrubbing anywhere.
         var videoVariants: [(width: Int, height: Int, bandwidth: Int, vcodec: String, url: URL)] = []
@@ -272,13 +285,17 @@ public final class YtDlpService: Sendable {
                 let fId = item["format_id"] as? String ?? ""
 
                 // Apple-compatible H.264 / AVC or HEVC video stream
-                if vcodec != "none" && (vcodec.contains("avc") || vcodec.contains("h264") || vcodec.contains("hev")) {
+                if vcodec != "none" && (vcodec.contains("avc") || vcodec.contains("h264") || vcodec.contains("hev") || vcodec.contains("hvc")) {
                     let w = item["width"] as? Int ?? 1920
                     let h = item["height"] as? Int ?? 1080
                     let tbr = item["tbr"] as? Double ?? 2500.0
                     let bw = Int(tbr * 1000)
-                    // Avoid duplicate resolution entries
-                    if !videoVariants.contains(where: { $0.height == h }) {
+                    // Keep the highest bitrate variant for each resolution.
+                    if let existingIdx = videoVariants.firstIndex(where: { $0.height == h }) {
+                        if bw > videoVariants[existingIdx].bandwidth {
+                            videoVariants[existingIdx] = (width: w, height: h, bandwidth: bw, vcodec: vcodec, url: streamURL)
+                        }
+                    } else {
                         videoVariants.append((width: w, height: h, bandwidth: bw, vcodec: vcodec, url: streamURL))
                     }
                 } else if vcodec == "none" || (acodec != "none" && !acodec.isEmpty) {
@@ -297,6 +314,12 @@ public final class YtDlpService: Sendable {
         if !videoVariants.isEmpty && !audioVariants.isEmpty {
             // Sort video tracks highest resolution to lowest
             videoVariants.sort { $0.height > $1.height }
+            let topHLSHeight = videoVariants[0].height
+
+            // Only take the direct HLS fast path if it matches the highest resolution available.
+            // If higher-resolution DASH formats (e.g. 1440p/4K/8K VP9/AV1) exist, fall through to
+            // the yt-dlp piped pipeline so the user always gets the highest quality possible.
+            if topHLSHeight >= maxAvailableHeight {
 
             // Strictly select one audio track as default (RFC 8216 compliance)
             let defaultIdx = audioVariants.firstIndex(where: { $0.isDefault }) ?? 0
@@ -342,6 +365,7 @@ public final class YtDlpService: Sendable {
                     subtitles: parsedSubtitles,
                     hlsMasterPlaylist: m3u8
                 )
+            }
             }
             // If probe returned 404/failure (as on newly uploaded YouTube videos with unpopulated visionOS HLS CDN edges),
             // gracefully fall through to piped streaming pipeline with live DASH streams!

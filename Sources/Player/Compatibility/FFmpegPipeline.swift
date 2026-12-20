@@ -366,8 +366,8 @@ public final class FFmpegPipeline: @unchecked Sendable {
         var ytArgs = [
             "-o", "-",
             "--ffmpeg-location", ffmpegPath,
-            "--format-sort", "lang,quality",
-            "-f", "bestvideo[vcodec^=avc]+(bestaudio[format_id!*=dub][format_note!*=dub]/bestaudio[format_id!*=dub]/bestaudio)/bestvideo+(bestaudio[format_id!*=dub]/bestaudio)/best",
+            "--format-sort", "lang,res,fps,hdr,tbr,codec",
+            "-f", "bestvideo+(bestaudio[format_id!*=dub][format_note!*=dub]/bestaudio[format_id!*=dub]/bestaudio)/best",
             "--merge-output-format", "mkv",
             "--no-playlist",
             "--no-part",

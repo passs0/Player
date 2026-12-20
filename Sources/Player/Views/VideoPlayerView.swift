@@ -1261,6 +1261,8 @@ private struct TimelineScrubberBar: View {
                         if wasPlayingBeforeScrub { playerController.pause() }
                     } else {
                         isDraggingScrubber = false
+                        hoveredTime = nil
+                        playerController.cancelPreview()
                         playerController.finishScrub(at: scrubTime)
                         if wasPlayingBeforeScrub {
                             playerController.play()
@@ -1288,23 +1290,21 @@ private struct TimelineScrubberBar: View {
             .overlay(alignment: .topLeading) {
                 if let displayTime = isDraggingScrubber ? scrubTime : hoveredTime, timeState.duration > 0 {
                     GeometryReader { geo in
-                        let bubbleWidth: CGFloat = 176
-                        let thumbHeight = (bubbleWidth / previewAspectRatio).rounded()
-                        let bubbleHeight = thumbHeight + 22
+                        let hasImage = (previewImage != nil)
+                        let bubbleWidth: CGFloat = hasImage ? 176 : 58
+                        let thumbHeight: CGFloat = hasImage ? (bubbleWidth / previewAspectRatio).rounded() : 0
+                        let bubbleHeight: CGFloat = thumbHeight + 22
                         let rawX = hoverFraction * geo.size.width
                         let clampedX = max(bubbleWidth * 0.5, min(geo.size.width - bubbleWidth * 0.5, rawX))
 
                         VStack(spacing: 0) {
-                            ZStack {
-                                Color.black
-                                if let img = previewImage {
-                                    Image(decorative: img, scale: 1.0, orientation: .up)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                }
+                            if let img = previewImage {
+                                Image(decorative: img, scale: 1.0, orientation: .up)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: bubbleWidth, height: thumbHeight)
+                                    .clipped()
                             }
-                            .frame(width: bubbleWidth, height: thumbHeight)
-                            .clipped()
 
                             Text(formatTime(displayTime))
                                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -1313,9 +1313,9 @@ private struct TimelineScrubberBar: View {
                                 .background(Color.black.opacity(0.88))
                         }
                         .frame(width: bubbleWidth, height: bubbleHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: hasImage ? 7 : 6, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: hasImage ? 7 : 6, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
                         )
                         .shadow(color: .black.opacity(0.55), radius: 10, y: 4)
@@ -1324,6 +1324,10 @@ private struct TimelineScrubberBar: View {
                     }
                     .allowsHitTesting(false)
                 }
+            }
+            .onChange(of: timeState.duration) { _ in
+                previewImage = nil
+                previewImageKey = -1
             }
 
             Text(formatRemainingTime())
