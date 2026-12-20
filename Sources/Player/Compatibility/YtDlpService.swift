@@ -48,7 +48,8 @@ public struct ExtractedMediaInfo: Sendable {
     public let needsPipedStream: Bool
     public let resolution: String?
     public let subtitles: [SubtitleTrack]
-    public var hlsMasterPlaylist: String?
+    public var hlsMasterPlaylist: String? = nil
+    public var storyboard: StoryboardSpec? = nil
 
     public var formattedDuration: String {
         guard let d = duration, d > 0 else { return "Live / Unknown" }
@@ -256,6 +257,37 @@ public final class YtDlpService: Sendable {
             )
         }
 
+        // Parse highest-resolution storyboard spritesheet (e.g. YouTube sb0 480x180) for instant HLS preview scrubbing.
+        var bestStoryboard: StoryboardSpec? = nil
+        if let rawFormats = json["formats"] as? [[String: Any]] {
+            var bestArea = 0
+            for item in rawFormats {
+                let ext = (item["ext"] as? String)?.lowercased() ?? ""
+                let fId = (item["format_id"] as? String)?.lowercased() ?? ""
+                guard ext == "mhtml" || fId.hasPrefix("sb") else { continue }
+                guard let w = item["width"] as? Int, w > 0,
+                      let h = item["height"] as? Int, h > 0,
+                      let rows = item["rows"] as? Int, rows > 0,
+                      let cols = item["columns"] as? Int, cols > 0,
+                      let fps = item["fps"] as? Double, fps > 0,
+                      let frags = item["fragments"] as? [[String: Any]] else { continue }
+                let urls = frags.compactMap { ($0["url"] as? String).flatMap(URL.init(string:)) }
+                guard !urls.isEmpty else { continue }
+                let area = w * h
+                if area > bestArea {
+                    bestArea = area
+                    bestStoryboard = StoryboardSpec(
+                        tileWidth: w,
+                        tileHeight: h,
+                        rows: rows,
+                        columns: cols,
+                        fps: fps,
+                        fragmentURLs: urls
+                    )
+                }
+            }
+        }
+
         // Determine the highest video resolution available across ALL extracted formats
         // (including DASH VP9/AV1 1440p/4K/8K streams) so we never downgrade to a lower HLS variant.
         var maxAvailableHeight = 0
@@ -341,19 +373,19 @@ public final class YtDlpService: Sendable {
             let (isVidOk, isAudOk) = await (videoValid, audioValid)
 
             if isVidOk && isAudOk {
-                var m3u8 = "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-INDEPENDENT-SEGMENTS\n\n"
+                // Use HLS version 7 so fMP4 VP9/AV1 variants are accepted by AVPlayer, and advertise
+                // only the highest-resolution variant so AVPlayer never downgrades to a lower H.264 stream.
+                var m3u8 = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\n"
                 for a in audioVariants {
                     let defStr = a.isDefault ? "YES" : "NO"
                     let langStr = a.language != nil ? ",LANGUAGE=\"\(a.language!)\"" : ""
                     m3u8 += "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"\(a.name)\",DEFAULT=\(defStr),AUTOSELECT=YES\(langStr),URI=\"\(a.url.absoluteString)\"\n"
                 }
                 m3u8 += "\n"
-                for v in videoVariants {
-                    m3u8 += "#EXT-X-STREAM-INF:BANDWIDTH=\(v.bandwidth),RESOLUTION=\(v.width)x\(v.height),CODECS=\"\(v.vcodec),mp4a.40.2\",AUDIO=\"audio\"\n"
-                    m3u8 += "\(v.url.absoluteString)\n"
-                }
+                m3u8 += "#EXT-X-STREAM-INF:BANDWIDTH=\(topVideo.bandwidth),RESOLUTION=\(topVideo.width)x\(topVideo.height),CODECS=\"\(topVideo.vcodec),mp4a.40.2\",AUDIO=\"audio\"\n"
+                m3u8 += "\(topVideo.url.absoluteString)\n"
 
-                let topRes = videoVariants.first.map { "\($0.width)x\($0.height)" } ?? "1080p HD"
+                let topRes = "\(topVideo.width)x\(topVideo.height)"
                 return ExtractedMediaInfo(
                     id: id,
                     title: title,
@@ -368,7 +400,8 @@ public final class YtDlpService: Sendable {
                     needsPipedStream: false,
                     resolution: topRes,
                     subtitles: parsedSubtitles,
-                    hlsMasterPlaylist: m3u8
+                    hlsMasterPlaylist: m3u8,
+                    storyboard: bestStoryboard
                 )
             }
             }
@@ -391,7 +424,8 @@ public final class YtDlpService: Sendable {
             needsPipedStream: true,
             resolution: json["resolution"] as? String ?? "Best Available (HD)",
             subtitles: parsedSubtitles,
-            hlsMasterPlaylist: nil
+            hlsMasterPlaylist: nil,
+            storyboard: bestStoryboard
         )
     }
 }

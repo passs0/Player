@@ -273,6 +273,12 @@ public final class PlayerController: ObservableObject {
     }
 
     private func prepareFastSeekAndPreview(for asset: AVAsset, url: URL) {
+        // Prefer online storyboard spritesheets when available (instant hover previews on HLS streams).
+        if let sb = MediaCoordinator.shared.extractedOnlineInfo?.storyboard {
+            previewSource = StoryboardThumbnailer(spec: sb)
+            return
+        }
+
         // Immediate fallback previewer so hover scrubbing works before indexing finishes.
         previewSource = AVAssetThumbnailer(asset: asset)
 

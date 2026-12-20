@@ -2,8 +2,131 @@ import AVFoundation
 import CoreGraphics
 import CoreMedia
 import Foundation
+import ImageIO
 import QuartzCore
 import VideoToolbox
+
+/// Describes a grid of thumbnail spritesheets returned by `yt-dlp` (e.g. YouTube `sb0`/`sb1` formats).
+public struct StoryboardSpec: Sendable {
+    public let tileWidth: Int
+    public let tileHeight: Int
+    public let rows: Int
+    public let columns: Int
+    public let fps: Double
+    public let fragmentURLs: [URL]
+
+    public init(tileWidth: Int, tileHeight: Int, rows: Int, columns: Int, fps: Double, fragmentURLs: [URL]) {
+        self.tileWidth = tileWidth
+        self.tileHeight = tileHeight
+        self.rows = rows
+        self.columns = columns
+        self.fps = fps
+        self.fragmentURLs = fragmentURLs
+    }
+
+    public var tilesPerSheet: Int { max(1, rows * columns) }
+}
+
+/// Pure Apple SDK (`URLSession` + `ImageIO` + `CGImage.cropping`) preview thumbnailer
+/// for online videos that provide storyboard spritesheets (works on HLS streams where
+/// `AVAssetImageGenerator` cannot generate frames).
+public final class StoryboardThumbnailer: ScrubPreviewSource {
+    private let spec: StoryboardSpec
+    private let queue = DispatchQueue(label: "player.preview.storyboard", qos: .userInitiated)
+    private var sheetCache: [Int: CGImage] = [:]
+    private var inFlightSheets = Set<Int>()
+    private var requestedTileIndex: Int = -1
+    private var latestCompletion: (@MainActor (CGImage, Int) -> Void)?
+    private var lastShownKey: Int = -1
+
+    public var spacing: Double = 0
+
+    public init(spec: StoryboardSpec) {
+        self.spec = spec
+    }
+
+    public func request(seconds: Double, completion: @escaping @MainActor (CGImage, Int) -> Void) {
+        let maxTile = max(0, spec.fragmentURLs.count * spec.tilesPerSheet - 1)
+        let tileIdx = max(0, min(maxTile, Int((max(0, seconds) * spec.fps).rounded())))
+        let sheetIdx = tileIdx / spec.tilesPerSheet
+
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.requestedTileIndex = tileIdx
+            self.latestCompletion = completion
+
+            if let sheet = self.sheetCache[sheetIdx] {
+                self.emitTile(tileIdx, from: sheet)
+                return
+            }
+
+            // Start fetching the requested sheet immediately.
+            self.fetchSheet(at: sheetIdx)
+            // Also pre-warm adjacent sheets for silky-smooth drags.
+            if sheetIdx + 1 < self.spec.fragmentURLs.count {
+                self.fetchSheet(at: sheetIdx + 1)
+            }
+            if sheetIdx - 1 >= 0 {
+                self.fetchSheet(at: sheetIdx - 1)
+            }
+        }
+    }
+
+    public func cancelAll() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.latestCompletion = nil
+            self.requestedTileIndex = -1
+            self.lastShownKey = -1
+        }
+    }
+
+    private func fetchSheet(at sheetIdx: Int) {
+        guard sheetIdx >= 0, sheetIdx < spec.fragmentURLs.count,
+              sheetCache[sheetIdx] == nil,
+              !inFlightSheets.contains(sheetIdx) else { return }
+        inFlightSheets.insert(sheetIdx)
+        let url = spec.fragmentURLs[sheetIdx]
+
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let self else { return }
+            var decoded: CGImage?
+            if let data,
+               let src = CGImageSourceCreateWithData(data as CFData, nil) {
+                decoded = CGImageSourceCreateImageAtIndex(src, 0, nil)
+            }
+            self.queue.async {
+                self.inFlightSheets.remove(sheetIdx)
+                guard let decoded else { return }
+                self.sheetCache[sheetIdx] = decoded
+                if self.requestedTileIndex >= 0,
+                   self.requestedTileIndex / self.spec.tilesPerSheet == sheetIdx {
+                    self.emitTile(self.requestedTileIndex, from: decoded)
+                }
+            }
+        }.resume()
+    }
+
+    private func emitTile(_ tileIdx: Int, from sheet: CGImage) {
+        guard tileIdx != lastShownKey, let completion = latestCompletion else { return }
+        let localIdx = tileIdx % spec.tilesPerSheet
+        let row = localIdx / spec.columns
+        let col = localIdx % spec.columns
+
+        let cropX = col * spec.tileWidth
+        let cropY = row * spec.tileHeight
+        let cropW = min(spec.tileWidth, sheet.width - cropX)
+        let cropH = min(spec.tileHeight, sheet.height - cropY)
+        guard cropW > 0, cropH > 0,
+              let cropped = sheet.cropping(to: CGRect(x: cropX, y: cropY, width: cropW, height: cropH)) else {
+            return
+        }
+        lastShownKey = tileIdx
+        Task { @MainActor in
+            completion(cropped, tileIdx)
+        }
+    }
+}
 
 /// Supplies timeline preview thumbnails for a hovering or dragging cursor.
 /// The returned `Int` key identifies the image so callers can skip redundant layer updates.
