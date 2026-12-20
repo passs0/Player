@@ -195,21 +195,33 @@ public final class WindowManager: NSObject, ObservableObject {
             }
 
             let current = window.frame
-            let newX = max(screen.minX + 20, current.origin.x - (targetW - current.width) / 2)
-            let newY = max(screen.minY + 20, current.origin.y - (targetH - current.height) / 2)
+            let clampedW = min(targetW, screen.width)
+            let clampedH = min(targetH, screen.height)
+            var newX = current.origin.x - (clampedW - current.width) / 2
+            var newY = current.origin.y - (clampedH - current.height) / 2
+            newX = max(screen.minX, min(screen.maxX - clampedW, newX))
+            newY = max(screen.minY, min(screen.maxY - clampedH, newY))
 
-            let targetRect = NSRect(x: newX, y: newY, width: targetW, height: targetH)
+            let targetRect = NSRect(x: newX.rounded(), y: newY.rounded(), width: clampedW.rounded(), height: clampedH.rounded())
             self.preFullScreenFrame = targetRect
 
-            // Set initial window frame to match media size only once per media load.
-            // Do not override user dragging/resizing if initial media size has already been set!
+            // Only lock `hasAppliedInitialMediaSize` once the real natural video size is known.
+            // Earlier calls with `videoSize == nil` prepare window chrome without preventing the
+            // real aspect ratio from resizing the window when the track finishes loading.
             if !hasAppliedInitialMediaSize {
-                hasAppliedInitialMediaSize = true
+                if videoSize != nil {
+                    hasAppliedInitialMediaSize = true
+                }
                 if !window.styleMask.contains(.fullScreen) {
                     window.setFrame(targetRect, display: true, animate: animated)
                 }
             }
         }
+    }
+
+    /// Resets initial media sizing so the next loaded video opens at its own native size.
+    public func resetInitialMediaSize() {
+        hasAppliedInitialMediaSize = false
     }
 
     /// Returns the window to the clean, compact Welcome screen presentation.

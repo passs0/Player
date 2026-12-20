@@ -471,9 +471,17 @@ public final class SubtitleManager: ObservableObject {
             return
         }
 
-        // Match all active cues within a 50ms tolerance window
-        let matchingCues = activeCues.filter {
-            effectiveTime >= ($0.startTime - 0.05) && effectiveTime <= ($0.endTime + 0.05)
+        // Use a half-open interval with no padding so back-to-back cues never overlap.
+        let rawMatching = activeCues.filter {
+            effectiveTime >= $0.startTime && effectiveTime < $0.endTime
+        }
+        // For overlapping source cues (e.g. rolling YouTube VTT captions), prefer only the
+        // cue(s) with the latest start time so lingering previous lines cut off immediately.
+        let matchingCues: [SubtitleCue]
+        if let latestStart = rawMatching.map(\.startTime).max() {
+            matchingCues = rawMatching.filter { abs($0.startTime - latestStart) < 0.02 }
+        } else {
+            matchingCues = []
         }
 
         if !matchingCues.isEmpty {

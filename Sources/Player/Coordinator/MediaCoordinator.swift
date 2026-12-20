@@ -105,6 +105,7 @@ public final class MediaCoordinator: ObservableObject {
         ffmpegPipeline.stop()
         pipelineStats = nil
         AudioManager.shared.reset()
+        WindowManager.shared.resetInitialMediaSize()
 
         currentSource = source
         currentArtwork = nil
@@ -987,6 +988,7 @@ public final class MediaCoordinator: ObservableObject {
         isInspectorPresented = false
         SubtitleManager.shared.reset()
         AudioManager.shared.reset()
+        WindowManager.shared.resetInitialMediaSize()
         NowPlayingManager.shared.clear()
         state = .idle
         log("Playback stopped and pipelines dismantled.", level: .info)

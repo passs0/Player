@@ -154,6 +154,7 @@ public final class PlayerController: ObservableObject {
 
     public func load(url: URL, expectedDuration: Double? = nil, initialTime: Double? = nil) {
         currentLoadedURL = url
+        naturalVideoSize = nil
         cleanupItemObservers()
         teardownFastSeekAndNative()
         seekTimeoutTask?.cancel()
@@ -228,6 +229,7 @@ public final class PlayerController: ObservableObject {
         let vSize = engine.videoSize
         if vSize.width > 0 && vSize.height > 0 {
             naturalVideoSize = vSize
+            WindowManager.shared.transitionToMedia(isAudio: false, videoSize: vSize)
         }
         if engine.duration > 0 {
             PlayerTimeState.shared.duration = engine.duration
