@@ -1250,13 +1250,54 @@ private struct TimelineScrubberBar: View {
             )
             .frame(minWidth: sliderMinWidth, maxWidth: .infinity)
             .frame(height: sliderHeight)
+            .background {
+                if MediaCoordinator.shared.isAudioMode && !playerController.audioWaveformPeaks.isEmpty {
+                    let peaks = playerController.audioWaveformPeaks
+                    let progress = timeState.duration > 0 ? max(0, min(1, currentTimeValue / timeState.duration)) : 0
+                    GeometryReader { geo in
+                        let count = peaks.count
+                        let step = geo.size.width / CGFloat(max(1, count))
+                        HStack(alignment: .center, spacing: 1) {
+                            ForEach(0..<count, id: \.self) { i in
+                                let frac = Double(i) / Double(max(1, count - 1))
+                                Capsule()
+                                    .fill(Color.white.opacity(frac <= progress ? 0.55 : 0.18))
+                                    .frame(width: max(1, step - 1), height: max(2, CGFloat(peaks[i]) * sliderHeight * 0.9))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                if !playerController.chapters.isEmpty && timeState.duration > 0 {
+                    GeometryReader { geo in
+                        let inset: CGFloat = 6.0
+                        let usable = max(1.0, geo.size.width - inset * 2.0)
+                        ForEach(playerController.chapters) { chapter in
+                            if chapter.startTime > 0.5 && chapter.startTime < timeState.duration - 0.5 {
+                                let x = inset + usable * CGFloat(chapter.startTime / timeState.duration)
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.65))
+                                    .frame(width: 1.5, height: 8)
+                                    .position(x: x, y: geo.size.height * 0.5)
+                            }
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 if let displayTime = isDraggingScrubber ? scrubTime : hoveredTime, timeState.duration > 0 {
                     GeometryReader { geo in
                         let hasImage = (previewImage != nil)
-                        let bubbleWidth: CGFloat = hasImage ? 176 : 58
+                        let activeChapterTitle = chapterTitle(at: displayTime)
+                        let hasChapter = (activeChapterTitle?.isEmpty == false)
+                        let labelHeight: CGFloat = hasChapter ? 36 : 22
+                        let bubbleWidth: CGFloat = hasImage ? 176 : (hasChapter ? 140 : 58)
                         let thumbHeight: CGFloat = hasImage ? (bubbleWidth / previewAspectRatio).rounded() : 0
-                        let bubbleHeight: CGFloat = thumbHeight + 22
+                        let bubbleHeight: CGFloat = thumbHeight + labelHeight
                         let rawX = hoverFraction * geo.size.width
                         let clampedX = max(bubbleWidth * 0.5, min(geo.size.width - bubbleWidth * 0.5, rawX))
 
@@ -1269,12 +1310,22 @@ private struct TimelineScrubberBar: View {
                                     .clipped()
                             }
 
-                            Text(formatTime(displayTime))
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                                .foregroundColor(.white)
-                                .frame(width: bubbleWidth, height: 22)
-                                .background(.ultraThinMaterial)
-                                .environment(\.colorScheme, .dark)
+                            VStack(spacing: 1) {
+                                if let title = activeChapterTitle, !title.isEmpty {
+                                    Text(title)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(.white.opacity(0.85))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                        .padding(.horizontal, 6)
+                                }
+                                Text(formatTime(displayTime))
+                                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                    .foregroundColor(.white)
+                            }
+                            .frame(width: bubbleWidth, height: labelHeight)
+                            .background(.ultraThinMaterial)
+                            .environment(\.colorScheme, .dark)
                         }
                         .frame(width: bubbleWidth, height: bubbleHeight)
                         .clipShape(RoundedRectangle(cornerRadius: hasImage ? 7 : 6, style: .continuous))
@@ -1300,6 +1351,10 @@ private struct TimelineScrubberBar: View {
                 .foregroundColor(.white.opacity(textOpacity))
                 .frame(minWidth: 42, alignment: .trailing)
         }
+    }
+
+    private func chapterTitle(at seconds: Double) -> String? {
+        playerController.chapters.last { seconds >= $0.startTime }?.title
     }
 
     private func requestPreviewFrame(at seconds: Double) {

@@ -135,6 +135,9 @@ public final class PlayerController: ObservableObject {
     }
 
     @Published public private(set) var naturalVideoSize: CGSize?
+    /// Normalized `0...1` amplitude peaks for audio-only waveform scrubber display.
+    @Published public private(set) var audioWaveformPeaks: [Float] = []
+    private var waveformTask: Task<Void, Never>?
 
     private var timeObserverToken: Any?
     private var itemStatusObserver: NSKeyValueObservation?
@@ -226,6 +229,66 @@ public final class PlayerController: ObservableObject {
         isPlaying = true
         NowPlayingManager.shared.mediaItemDidChange()
         prepareFastSeekAndPreview(for: item.asset, url: url)
+        prepareAudioWaveformIfNeeded(url: url)
+        startWebStreamCachingIfNeeded(loadedURL: url)
+    }
+
+    private func prepareAudioWaveformIfNeeded(url: URL) {
+        waveformTask?.cancel()
+        audioWaveformPeaks = []
+        guard url.isFileURL, MediaCoordinator.shared.isAudioMode else { return }
+        waveformTask = Task { @MainActor [weak self] in
+            let peaks = await AudioWaveformExtractor.extractPeaks(from: url, barCount: 120)
+            guard !Task.isCancelled, let self, self.currentLoadedURL == url else { return }
+            self.audioWaveformPeaks = peaks
+        }
+    }
+
+    private func startWebStreamCachingIfNeeded(loadedURL: URL) {
+        guard !loadedURL.isFileURL,
+              let source = MediaCoordinator.shared.currentSource,
+              case .online(let pageURL, _) = source else { return }
+
+        let directURL = loadedURL.pathExtension.lowercased() == "m3u8" ? nil : loadedURL
+        WebStreamCache.shared.prefetch(pageURL: pageURL, directURL: directURL) { [weak self] cachedFile in
+            guard let self,
+                  self.currentLoadedURL == loadedURL,
+                  case .online(let activePage, _) = MediaCoordinator.shared.currentSource,
+                  activePage == pageURL else { return }
+            self.swapToCachedLocalFile(cachedFile)
+        }
+    }
+
+    private func swapToCachedLocalFile(_ localURL: URL) {
+        let resumeTime = PlayerTimeState.shared.currentTime
+        let wasPlaying = isPlaying
+        let desiredRate = playbackRate
+
+        let item = AVPlayerItem(url: localURL)
+        item.audioTimePitchAlgorithm = .timeDomain
+        item.preferredPeakBitRate = 0
+        item.preferredMaximumResolution = .zero
+        cleanupItemObservers()
+        setupItemObservers(for: item, autoResumePlayback: wasPlaying)
+
+        currentLoadedURL = localURL
+        player.defaultRate = desiredRate
+        player.replaceCurrentItem(with: item)
+        player.volume = isMuted ? 0 : volume
+        player.isMuted = isMuted
+        if resumeTime > 0.5 {
+            player.seek(to: CMTime(seconds: resumeTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if wasPlaying {
+                        self.player.playImmediately(atRate: desiredRate)
+                    }
+                }
+            }
+        } else if wasPlaying {
+            player.playImmediately(atRate: desiredRate)
+        }
+        prepareFastSeekAndPreview(for: item.asset, url: localURL)
     }
 
     /// Attempts to start in-process native playback for a local MKV/WebM parsed by `MatroskaReader`.
@@ -277,6 +340,19 @@ public final class PlayerController: ObservableObject {
 
         installScrubEngine(for: engine.videoIndex)
         previewSource = VideoToolboxThumbnailer(index: engine.videoIndex)
+        if reader.isIndexingInBackground {
+            reader.finishLazyIndexing { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isUsingNativeMKV, let updatedIndex = reader.makeVideoMediaIndex() else { return }
+                    if reader.durationSeconds > 0 {
+                        PlayerTimeState.shared.duration = reader.durationSeconds
+                    }
+                    self.installScrubEngine(for: updatedIndex)
+                    self.previewSource?.cancelAll()
+                    self.previewSource = VideoToolboxThumbnailer(index: updatedIndex)
+                }
+            }
+        }
         engine.seek(to: 0)
         engine.play(rate: playbackRate)
         isPlaying = true
@@ -285,6 +361,10 @@ public final class PlayerController: ObservableObject {
     }
 
     private func teardownFastSeekAndNative() {
+        WebStreamCache.shared.cancel()
+        waveformTask?.cancel()
+        waveformTask = nil
+        audioWaveformPeaks = []
         indexingTask?.cancel()
         indexingTask = nil
         scrubEngine?.stop()

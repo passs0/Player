@@ -111,7 +111,13 @@ public final class MatroskaReader: @unchecked Sendable {
     public private(set) var declaredDurationSeconds: Double = 0
     public private(set) var tracks: [Track] = []
     public private(set) var packetsByTrack: [Int: [Packet]] = [:]
+    /// True while a large (>256 MB) MKV/WebM is still indexing remaining clusters in the background.
+    public private(set) var isIndexingInBackground: Bool = false
 
+    private static let lazyThresholdBytes = 256 * 1024 * 1024
+    private static let initialClusterWindowBytes = 16 * 1024 * 1024
+    private var pendingResumeOffset: Int = 0
+    private var segmentEndOffset: Int = 0
     private let buffer: MappedBuffer
 
     public var videoTrack: Track? {
@@ -255,6 +261,11 @@ public final class MatroskaReader: @unchecked Sendable {
         let segEnd = segSize.isUnknown ? limit : min(limit, offset + Int(segSize.value))
 
         var rawDuration: Double = 0
+        var clusterBytesRead = 0
+        let useLazyIndex = (limit > Self.lazyThresholdBytes)
+        self.segmentEndOffset = segEnd
+        self.pendingResumeOffset = segEnd
+
         while offset < segEnd {
             let elemStart = offset
             guard let id = readElementID(at: &offset, limit: segEnd),
@@ -271,6 +282,13 @@ public final class MatroskaReader: @unchecked Sendable {
                 parseTracks(from: payloadStart, to: payloadEnd)
             case ElementID.cluster:
                 parseCluster(from: payloadStart, to: payloadEnd)
+                clusterBytesRead += max(0, payloadEnd - elemStart)
+                if useLazyIndex && !tracks.isEmpty && clusterBytesRead >= Self.initialClusterWindowBytes && payloadEnd < segEnd {
+                    pendingResumeOffset = payloadEnd
+                    isIndexingInBackground = true
+                    offset = segEnd
+                    continue
+                }
             default:
                 break
             }
@@ -283,6 +301,38 @@ public final class MatroskaReader: @unchecked Sendable {
             declaredDurationSeconds = rawDuration * (Double(timecodeScaleNS) / 1e9)
         }
         return !tracks.isEmpty && !packetsByTrack.isEmpty
+    }
+
+    /// Finishes indexing remaining clusters for a lazily opened (>256 MB) MKV/WebM file.
+    /// Safe to call from a background utility task; invokes `completion` once done.
+    public func finishLazyIndexing(completion: @escaping @Sendable () -> Void) {
+        guard isIndexingInBackground, pendingResumeOffset < segmentEndOffset else {
+            completion()
+            return
+        }
+        let startOffset = pendingResumeOffset
+        let endOffset = segmentEndOffset
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            var offset = startOffset
+            while offset < endOffset {
+                let elemStart = offset
+                guard let id = self.readElementID(at: &offset, limit: endOffset),
+                      let size = self.readVINTSize(at: &offset, limit: endOffset) else {
+                    break
+                }
+                let payloadStart = offset
+                let payloadEnd = size.isUnknown ? endOffset : min(endOffset, payloadStart + Int(size.value))
+                if id == ElementID.cluster {
+                    self.parseCluster(from: payloadStart, to: payloadEnd)
+                }
+                if payloadEnd <= elemStart { break }
+                offset = payloadEnd
+            }
+            self.pendingResumeOffset = endOffset
+            self.isIndexingInBackground = false
+            completion()
+        }
     }
 
     private func parseInfo(from start: Int, to end: Int, rawDuration: inout Double) {
