@@ -1,3 +1,4 @@
+import PlayerCore
 import Foundation
 
 /// Detailed stream metadata extracted from media inspection.

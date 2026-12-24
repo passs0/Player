@@ -13,9 +13,19 @@ let package = Package(
         )
     ],
     targets: [
+        .target(
+            name: "PlayerCore",
+            path: "Sources/PlayerCore"
+        ),
         .executableTarget(
             name: "Player",
+            dependencies: ["PlayerCore"],
             path: "Sources/Player"
+        ),
+        .testTarget(
+            name: "PlayerCoreTests",
+            dependencies: ["PlayerCore"],
+            path: "Tests/PlayerCoreTests"
         )
     ],
     swiftLanguageModes: [.v5]

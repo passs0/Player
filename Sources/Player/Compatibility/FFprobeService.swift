@@ -1,3 +1,4 @@
+import PlayerCore
 import Foundation
 
 /// DTO structures matching FFprobe JSON output schema.
