@@ -80,7 +80,7 @@ struct PlayerCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") {
-                UpdateChecker.check(repo: "passs0/Player", appName: "Player")
+                UpdateChecker.check(repo: "passs0/player", appName: "Player")
             }
         }
 
