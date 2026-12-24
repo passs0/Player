@@ -53,7 +53,7 @@
 
 ## Install
 
-Download **`Player-v1.8.1.dmg`** from [Releases](https://github.com/passs0/player/releases/latest) and drag `Player.app` to `/Applications`.
+Download **`player-v1.8.1.dmg`** from [Releases](https://github.com/passs0/player/releases/latest) and drag `Player.app` to `/Applications`.
 
 If Gatekeeper blocks the first launch:
 ```zsh
