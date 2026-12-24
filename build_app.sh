@@ -19,26 +19,50 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$MODULE_CACHE"
 SDK_PATH="$(xcrun --show-sdk-path)"
 
 # Collect all swift sources
+CORE_FILES=()
+while IFS= read -r file; do
+    CORE_FILES+=("$file")
+done < <(find Sources/PlayerCore -name "*.swift")
+
 SWIFT_FILES=()
 while IFS= read -r file; do
     SWIFT_FILES+=("$file")
 done < <(find Sources/Player -name "*.swift")
 
-echo "📦 Compiling ${#SWIFT_FILES[@]} Swift source files..."
-rm -rf "$APP_BUNDLE"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+CORE_BUILD_DIR="$BUILD_DIR/PlayerCore"
+rm -rf "$APP_BUNDLE" "$CORE_BUILD_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$CORE_BUILD_DIR"
+
+echo "📦 Compiling PlayerCore (${#CORE_FILES[@]} Swift source files)..."
 swiftc \
     -target arm64-apple-macos13.0 \
     -sdk "$SDK_PATH" \
     -module-cache-path "$MODULE_CACHE" \
+    -parse-as-library \
+    -emit-module \
+    -emit-module-path "$CORE_BUILD_DIR/PlayerCore.swiftmodule" \
+    -emit-object \
+    -module-name PlayerCore \
+    -Osize \
+    -whole-module-optimization \
+    "${CORE_FILES[@]}" \
+    -o "$CORE_BUILD_DIR/PlayerCore.o"
+
+echo "📦 Compiling ${#SWIFT_FILES[@]} Swift source files..."
+swiftc \
+    -target arm64-apple-macos13.0 \
+    -sdk "$SDK_PATH" \
+    -module-cache-path "$MODULE_CACHE" \
+    -I "$CORE_BUILD_DIR" \
     -Osize \
     -whole-module-optimization \
     -Xlinker -dead_strip \
+    "$CORE_BUILD_DIR/PlayerCore.o" \
     "${SWIFT_FILES[@]}" \
     -o "$MACOS_DIR/$APP_NAME"
 
-# Clean compiler cache to keep system lean
-rm -rf "$MODULE_CACHE"
+# Clean compiler cache and intermediate module artifacts to keep workspace lean
+rm -rf "$MODULE_CACHE" "$CORE_BUILD_DIR"
 
 # Strip unneeded local debug symbols and symbol tables before signing
 strip -rSTx "$MACOS_DIR/$APP_NAME"
