@@ -237,6 +237,9 @@ public final class OptionsMenuPresenter: NSObject {
             menu.addItem(makeEnhanceDialogueItem())
         }
 
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(makeABLoopItem())
+
         // Pop up the menu at the cursor event position or comfortably above the HUD pill
         if let ev = event, (ev.type == .rightMouseDown || ev.type == .leftMouseDown), let win = NSApp.keyWindow ?? NSApp.windows.first {
             let targetView = view ?? win.contentView ?? NSView()
@@ -248,6 +251,45 @@ public final class OptionsMenuPresenter: NSObject {
             let pt = NSPoint(x: mousePt.x, y: mousePt.y + 26)
             menu.popUp(positioning: menu.items.last, at: pt, in: cv)
         }
+    }
+
+    private func makeABLoopItem() -> NSMenuItem {
+        let abItem = createMenuItem(title: "A–B Loop", systemImage: "repeat")
+        let abMenu = NSMenu(title: "A–B Loop")
+        abMenu.autoenablesItems = false
+
+        let setA = NSMenuItem(title: "Set Point A", action: #selector(handleSetABLoopA), keyEquivalent: "b")
+        setA.target = self
+        setA.state = PlayerController.shared.abLoopStart != nil ? .on : .off
+        abMenu.addItem(setA)
+
+        let setB = NSMenuItem(title: "Set Point B", action: #selector(handleSetABLoopB), keyEquivalent: "")
+        setB.target = self
+        setB.isEnabled = PlayerController.shared.abLoopStart != nil
+        setB.state = PlayerController.shared.abLoopEnd != nil ? .on : .off
+        abMenu.addItem(setB)
+
+        abMenu.addItem(NSMenuItem.separator())
+
+        let clearAB = NSMenuItem(title: "Clear A–B Loop", action: #selector(handleClearABLoop), keyEquivalent: "")
+        clearAB.target = self
+        clearAB.isEnabled = PlayerController.shared.abLoopStart != nil || PlayerController.shared.abLoopEnd != nil
+        abMenu.addItem(clearAB)
+
+        abItem.submenu = abMenu
+        return abItem
+    }
+
+    @objc private func handleSetABLoopA() {
+        PlayerController.shared.setABLoopStart()
+    }
+
+    @objc private func handleSetABLoopB() {
+        PlayerController.shared.setABLoopEnd()
+    }
+
+    @objc private func handleClearABLoop() {
+        PlayerController.shared.clearABLoop()
     }
 
     private func makeEnhanceDialogueItem() -> NSMenuItem {

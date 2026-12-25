@@ -4,6 +4,7 @@ import AVKit
 import Combine
 import CoreImage
 import SwiftUI
+import PlayerCore
 
 /// Controller managing the AVPlayer instance, playback state, seeking, and metrics.
 @MainActor
@@ -21,7 +22,15 @@ public final class PlayerController: ObservableObject {
     @Published public private(set) var isBuffering: Bool = false
     @Published public var isPictureInPictureActive: Bool = false
     @Published public var isLoopEnabled: Bool = false
+    @Published public private(set) var abLoopStart: Double? = nil
+    @Published public private(set) var abLoopEnd: Double? = nil
     @Published public private(set) var chapters: [MediaChapter] = []
+
+    private var lastABLoopJumpAt: Date = .distantPast
+
+    public var isABLoopActive: Bool {
+        abLoopStart != nil && abLoopEnd != nil
+    }
     public var liveMetrics: LiveMediaMetrics { LiveMetricsManager.shared.liveMetrics }
     @Published public var resumeNotificationText: String? = nil
     @Published public var hudMessage: String? = nil
@@ -177,6 +186,9 @@ public final class PlayerController: ObservableObject {
         teardownFastSeekAndNative()
         seekTimeoutTask?.cancel()
         streamSeekTask?.cancel()
+        abLoopStart = nil
+        abLoopEnd = nil
+        lastABLoopJumpAt = .distantPast
         avScrubBusy = false
         avScrubNext = nil
         isSeeking = false
@@ -326,12 +338,18 @@ public final class PlayerController: ObservableObject {
             PlayerTimeState.shared.currentTime = seconds
             SubtitleManager.shared.updateTime(seconds)
             NowPlayingManager.shared.updateElapsedTime(seconds)
+            self.enforceABLoopIfNeeded(at: seconds)
         }
         engine.onEnd = { [weak self] in
             guard let self else { return }
-            if self.isLoopEnabled {
+            if let loopStart = self.abLoopStart, self.abLoopEnd != nil {
+                self.nativePlayer?.seek(to: loopStart)
+                self.nativePlayer?.play(rate: self.playbackRate)
+            } else if self.isLoopEnabled {
                 self.nativePlayer?.seek(to: 0)
                 self.nativePlayer?.play(rate: self.playbackRate)
+            } else if PlaylistManager.shared.handlePlaybackEnded() {
+                // Continuous playback advanced to next queue item
             } else {
                 self.isPlaying = false
                 NowPlayingManager.shared.updatePlaybackState(isPlaying: false, rate: 0.0)
@@ -948,6 +966,86 @@ public final class PlayerController: ObservableObject {
         return nil
     }
 
+    // MARK: - A–B Loop
+
+    /// Sets Point A for A–B looping at the specified time (defaults to current playback time).
+    public func setABLoopStart(at time: Double? = nil) {
+        let t = max(0, time ?? PlayerTimeState.shared.currentTime)
+        abLoopStart = t
+        if let end = abLoopEnd, end <= t + 0.2 {
+            abLoopEnd = nil
+        }
+        showHUD(message: "A–B Loop: A set at \(formatLoopTime(t))", iconName: "repeat")
+    }
+
+    /// Sets Point B for A–B looping at the specified time (defaults to current playback time).
+    public func setABLoopEnd(at time: Double? = nil) {
+        let t = max(0, time ?? PlayerTimeState.shared.currentTime)
+        guard let start = abLoopStart else {
+            setABLoopStart(at: t)
+            return
+        }
+        guard let range = PlaylistQueueLogic.validatedABLoopRange(a: start, b: t) else {
+            showHUD(message: "Point B must be after Point A", iconName: "exclamationmark.triangle")
+            return
+        }
+        abLoopStart = range.start
+        abLoopEnd = range.end
+        showHUD(
+            message: "A–B Loop: \(formatLoopTime(range.start)) – \(formatLoopTime(range.end))",
+            iconName: "repeat"
+        )
+        if PlayerTimeState.shared.currentTime >= range.end {
+            seek(to: range.start)
+        }
+    }
+
+    /// Cycles A–B loop state: Set A → Set B → Clear.
+    public func cycleABLoop() {
+        if abLoopStart == nil {
+            setABLoopStart()
+        } else if abLoopEnd == nil {
+            setABLoopEnd()
+        } else {
+            clearABLoop()
+        }
+    }
+
+    /// Clears the active A–B loop markers.
+    public func clearABLoop() {
+        guard abLoopStart != nil || abLoopEnd != nil else { return }
+        abLoopStart = nil
+        abLoopEnd = nil
+        lastABLoopJumpAt = .distantPast
+        showHUD(message: "A–B Loop: Off", iconName: "repeat")
+    }
+
+    private func enforceABLoopIfNeeded(at currentSeconds: Double) {
+        guard isPlaying,
+              !isSeeking,
+              let a = abLoopStart,
+              let b = abLoopEnd,
+              b > a + 0.1,
+              currentSeconds >= b else {
+            return
+        }
+        let now = Date()
+        guard now.timeIntervalSince(lastABLoopJumpAt) >= 0.35 else { return }
+        lastABLoopJumpAt = now
+        seek(to: a)
+    }
+
+    private func formatLoopTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
+    }
+
     /// Updates available chapter markers for the active media.
     public func setChapters(_ newChapters: [MediaChapter]) {
         self.chapters = newChapters.sorted { $0.startTime < $1.startTime }
@@ -1006,6 +1104,9 @@ public final class PlayerController: ObservableObject {
         isSeeking = false
         seekTargetTime = nil
         streamTimeOffset = 0
+        abLoopStart = nil
+        abLoopEnd = nil
+        lastABLoopJumpAt = .distantPast
         chapters.removeAll()
         LiveMetricsManager.shared.reset()
         if let pip = activePlayerNSView?.pipController, pip.isPictureInPictureActive {
@@ -1071,6 +1172,7 @@ public final class PlayerController: ObservableObject {
                 PlayerTimeState.shared.currentTime = effectiveTime
                 SubtitleManager.shared.updateTime(effectiveTime)
                 NowPlayingManager.shared.periodicSync(currentTime: effectiveTime, duration: PlayerTimeState.shared.duration)
+                self.enforceABLoopIfNeeded(at: effectiveTime)
 
                 // Throttle saving playback position every 2.5 seconds
                 if abs(effectiveTime - self.lastSavedResumeTime) >= 2.5,
@@ -1282,7 +1384,10 @@ public final class PlayerController: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                if self.isLoopEnabled {
+                if let loopStart = self.abLoopStart, self.abLoopEnd != nil {
+                    self.isPlaying = true
+                    self.seek(to: loopStart)
+                } else if self.isLoopEnabled {
                     if self.streamTimeOffset > 0 {
                         self.isPlaying = true
                         self.seek(to: 0)
@@ -1298,6 +1403,8 @@ public final class PlayerController: ObservableObject {
                             }
                         }
                     }
+                } else if PlaylistManager.shared.handlePlaybackEnded() {
+                    // Continuous playback advanced to next queue item
                 } else {
                     self.isPlaying = false
                 }

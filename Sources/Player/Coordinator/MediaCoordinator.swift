@@ -101,6 +101,13 @@ public final class MediaCoordinator: ObservableObject {
     // MARK: - Main Coordination Workflow
 
     public func openSource(_ source: MediaSource) {
+        if case .local(let url) = source {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                PlaylistManager.shared.openFolder(url)
+                return
+            }
+        }
         loadTask?.cancel()
         ffmpegPipeline.stop()
         pipelineStats = nil
@@ -108,6 +115,7 @@ public final class MediaCoordinator: ObservableObject {
         WindowManager.shared.resetInitialMediaSize()
 
         currentSource = source
+        PlaylistManager.shared.syncExternalOpen(source: source)
         currentArtwork = nil
         probeResult = nil
         extractedOnlineInfo = nil
@@ -138,6 +146,11 @@ public final class MediaCoordinator: ObservableObject {
         }
         lastOpenedLocalURL = url
         lastOpenedLocalAt = now
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            PlaylistManager.shared.openFolder(url)
+            return
+        }
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         openSource(.local(url))
     }

@@ -28,6 +28,7 @@
 - **Web streams:** Plays HLS manifests directly in `AVPlayer` with adaptive quality fallback and automatic stall recovery, using `yt-dlp` only for web page URLs.
 - **Super-Resolution:** Real-time Apple MetalFX upscaling with an adjustable sharpness slider.
 - **Subtitles and audio:** OpenSubtitles search (`⌥⌘S`), delay controls (`G` / `H`), clean non-overlapping cues, sidecar SRT/ASS/VTT files, surround sound, and lossless audio with cover art.
+- **Queue, chapters & A–B loop:** Folder and multi-file **Up Next** sidebar (`⇧⌘U`) with continuous playback, chapter markers (`⌘[` / `⌘]`), and A–B loop (`B`).
 
 ## How it compares
 
@@ -42,18 +43,18 @@
 | **Hardware upscaling** | Apple MetalFX | No | Custom shaders | Basic | Custom |
 | **OpenSubtitles search** | Built-in (`MovieHash`) | No | Plugin / built-in | Extension | Built-in |
 | **SMB / Plex / Jellyfin library** | No | No | No | Yes | Yes |
-| **Playlists & video editing** | No | Trim / Split | Playlists | Playlists | Library |
+| **Playlists & video editing** | Playlists (Up Next) | Trim / Split | Playlists | Playlists | Library |
 | **Intel Mac support** | No (Apple Silicon) | Yes | Yes | Yes | Yes |
 
 **Where Player falls short:**
-- **No library or network shares:** It plays single files and URLs; no SMB, Plex or Jellyfin browsing.
-- **No playlists or trimming:** QuickTime trims and records; IINA and VLC offer playlists and deeper scripting.
+- **No library or network shares:** It plays local files, folders, and URLs; no SMB, Plex or Jellyfin browsing.
+- **No video trimming:** QuickTime trims and records; Player focuses on playback.
 - **Optional helpers:** Web page URLs need `yt-dlp`, and rare non-native codecs fall back to `ffmpeg`.
 - **Apple Silicon, macOS 13+ only:** No Intel build.
 
 ## Install
 
-Download **`player-v1.8.1.dmg`** from [Releases](https://github.com/passs0/player/releases/latest) and drag `Player.app` to `/Applications`.
+Download **`player-v1.9.0.dmg`** from [Releases](https://github.com/passs0/player/releases/latest) and drag `Player.app` to `/Applications`.
 
 If Gatekeeper blocks the first launch:
 ```zsh

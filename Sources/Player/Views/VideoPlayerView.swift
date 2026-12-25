@@ -12,6 +12,7 @@ public struct VideoPlayerView: View {
     @ObservedObject var playerController: PlayerController
     @ObservedObject var subtitleManager = SubtitleManager.shared
     @ObservedObject var captionAppearance = CaptionAppearanceManager.shared
+    @ObservedObject var playlistManager = PlaylistManager.shared
 
     var onOpenFile: () -> Void
     var onOpenURL: () -> Void
@@ -57,27 +58,50 @@ public struct VideoPlayerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDrop(of: [.fileURL, .url], isTargeted: $isDropTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            let typeId = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-                ? UTType.fileURL.identifier
-                : UTType.url.identifier
-            provider.loadItem(forTypeIdentifier: typeId, options: nil) { item, _ in
-                var resolvedURL: URL?
-                if let url = item as? URL {
-                    resolvedURL = url
-                } else if let data = item as? Data {
-                    resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+            guard !providers.isEmpty else { return false }
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var droppedURLs: [URL] = []
+
+            for provider in providers {
+                let typeId = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                    ? UTType.fileURL.identifier
+                    : UTType.url.identifier
+                guard provider.hasItemConformingToTypeIdentifier(typeId) else { continue }
+                group.enter()
+                provider.loadItem(forTypeIdentifier: typeId, options: nil) { item, _ in
+                    defer { group.leave() }
+                    var resolvedURL: URL?
+                    if let url = item as? URL {
+                        resolvedURL = url
+                    } else if let data = item as? Data {
+                        resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+                    }
+                    if let url = resolvedURL {
+                        lock.lock()
+                        droppedURLs.append(url)
+                        lock.unlock()
+                    }
                 }
-                if let url = resolvedURL {
-                    Task { @MainActor in
-                        let subExts = ["srt", "vtt", "ass", "ssa", "sub", "lrc"]
-                        if url.isFileURL && subExts.contains(url.pathExtension.lowercased()) {
-                            SubtitleManager.shared.loadExternalSubtitle(from: url)
-                        } else if url.isFileURL {
-                            coordinator.openLocalFile(url: url)
-                        } else {
-                            coordinator.openOnlineURL(string: url.absoluteString)
-                        }
+            }
+
+            group.notify(queue: .main) {
+                guard !droppedURLs.isEmpty else { return }
+                if droppedURLs.count == 1, let only = droppedURLs.first {
+                    let subExts = ["srt", "vtt", "ass", "ssa", "sub", "lrc"]
+                    if only.isFileURL && subExts.contains(only.pathExtension.lowercased()) {
+                        SubtitleManager.shared.loadExternalSubtitle(from: only)
+                    } else if only.isFileURL {
+                        coordinator.openLocalFile(url: only)
+                    } else {
+                        coordinator.openOnlineURL(string: only.absoluteString)
+                    }
+                } else {
+                    let fileURLs = droppedURLs.filter { $0.isFileURL }
+                    if !fileURLs.isEmpty {
+                        PlaylistManager.shared.openURLs(fileURLs)
+                    } else if let first = droppedURLs.first {
+                        coordinator.openOnlineURL(string: first.absoluteString)
                     }
                 }
             }
@@ -137,7 +161,14 @@ public struct VideoPlayerView: View {
                             toggleFullscreen()
                         }
                         .onTapGesture(count: 1) {
-                            playerController.togglePlayPause()
+                            if coordinator.isInspectorPresented || playlistManager.isSidebarPresented {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                    coordinator.isInspectorPresented = false
+                                    playlistManager.isSidebarPresented = false
+                                }
+                            } else {
+                                playerController.togglePlayPause()
+                            }
                             registerUserActivity()
                         }
                 }
@@ -161,6 +192,34 @@ public struct VideoPlayerView: View {
                     .allowsHitTesting(showControls || !playerController.isPlaying)
                     .opacity(showControls || !playerController.isPlaying ? 1.0 : 0.0)
                     .animation(.easeInOut(duration: 0.22), value: showControls || !playerController.isPlaying)
+                }
+
+                // Layer 5: Trailing Up Next & Chapters Sidebar + Centered Movie Inspector
+                if playlistManager.isSidebarPresented {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        UpNextSidebarView(
+                            playlistManager: playlistManager,
+                            playerController: playerController
+                        )
+                        .frame(width: min(296, max(220, geo.size.width * 0.65)))
+                        .padding(.top, isFullScreen ? 16 : 36)
+                        .padding(.bottom, isAudioMode ? 12 : 76)
+                        .padding(.trailing, 14)
+                    }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(5)
+                }
+
+                if coordinator.isInspectorPresented {
+                    MediaInspectorView(coordinator: coordinator) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            coordinator.isInspectorPresented = false
+                        }
+                    }
+                    .padding(.bottom, isAudioMode ? 0 : 48)
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    .zIndex(6)
                 }
 
                 // Layer 6: Resume From Timestamp Toast Banner
@@ -446,6 +505,18 @@ public struct VideoPlayerView: View {
                 }
 
                 HUDIconButton(
+                    iconName: "list.bullet",
+                    size: 13,
+                    weight: .semibold,
+                    frameSize: 28,
+                    helpText: "Up Next & Chapters (⇧⌘U)",
+                    isSelected: playlistManager.isSidebarPresented
+                ) {
+                    playlistManager.toggleSidebar()
+                    registerUserActivity()
+                }
+
+                HUDIconButton(
                     iconName: "quote.bubble",
                     size: 13,
                     weight: .semibold,
@@ -487,22 +558,13 @@ public struct VideoPlayerView: View {
         }
         .padding(.horizontal, horizontalPadding)
         .frame(height: 48)
-        .frame(maxWidth: 654)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .onTapGesture {
-                    // Absorb background clicks on the pill so they never reach the video canvas play/pause
-                    registerUserActivity()
-                }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        )
-        .shadow(color: Color.black.opacity(0.40), radius: 20, x: 0, y: 8)
+        .frame(maxWidth: 678)
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onTapGesture {
+            // Absorb background clicks on the pill so they never reach the video canvas play/pause
+            registerUserActivity()
+        }
+        .playerLiquidGlass(cornerRadius: 24)
         .onHover { hovering in
             isHoveringOverControls = hovering
             if hovering {
@@ -535,6 +597,16 @@ public struct VideoPlayerView: View {
             return "speaker.wave.2.fill"
         }
         return "speaker.wave.3.fill"
+    }
+
+    private var abLoopHelpText: String {
+        if playerController.abLoopStart == nil {
+            return "A–B Loop: Set Point A (B)"
+        } else if playerController.abLoopEnd == nil {
+            return "A–B Loop: Set Point B (B)"
+        } else {
+            return "A–B Loop: Clear (B)"
+        }
     }
 
     // MARK: - Activity Tracking
@@ -780,6 +852,26 @@ public struct VideoPlayerView: View {
                 PlaybackSpeedMenuPresenter.shared.show()
                 registerUserActivity()
             }
+
+            Button(action: { playerController.cycleABLoop() }) {
+                Image(systemName: "repeat")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(playerController.abLoopStart != nil ? .yellow : .white.opacity(0.82))
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help(abLoopHelpText)
+            .accessibilityLabel("A–B Loop")
+
+            Button(action: { playlistManager.toggleSidebar() }) {
+                Image(systemName: "list.bullet")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(playlistManager.isSidebarPresented ? .accentColor : .white.opacity(0.82))
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help("Up Next & Chapters (⇧⌘U)")
+            .accessibilityLabel("Up Next & Chapters")
 
             AirPlayRoutePicker(player: playerController.player, mode: .audio)
                 .frame(width: 15, height: 15)
@@ -1271,17 +1363,46 @@ private struct TimelineScrubberBar: View {
                 }
             }
             .overlay {
-                if !playerController.chapters.isEmpty && timeState.duration > 0 {
+                if timeState.duration > 0 {
                     GeometryReader { geo in
                         let inset: CGFloat = 6.0
                         let usable = max(1.0, geo.size.width - inset * 2.0)
-                        ForEach(playerController.chapters) { chapter in
-                            if chapter.startTime > 0.5 && chapter.startTime < timeState.duration - 0.5 {
-                                let x = inset + usable * CGFloat(chapter.startTime / timeState.duration)
-                                Rectangle()
-                                    .fill(Color.white.opacity(0.65))
-                                    .frame(width: 1.5, height: 8)
-                                    .position(x: x, y: geo.size.height * 0.5)
+
+                        // A–B Loop Range & Markers
+                        if let a = playerController.abLoopStart {
+                            let clampedA = max(0, min(timeState.duration, a))
+                            let xA = inset + usable * CGFloat(clampedA / timeState.duration)
+
+                            if let b = playerController.abLoopEnd, b > a {
+                                let clampedB = max(0, min(timeState.duration, b))
+                                let xB = inset + usable * CGFloat(clampedB / timeState.duration)
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .fill(Color.yellow.opacity(0.38))
+                                    .frame(width: max(2, xB - xA), height: 6)
+                                    .position(x: (xA + xB) * 0.5, y: geo.size.height * 0.5)
+
+                                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                    .fill(Color.yellow)
+                                    .frame(width: 2.5, height: 12)
+                                    .position(x: xB, y: geo.size.height * 0.5)
+                            }
+
+                            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                .fill(Color.yellow)
+                                .frame(width: 2.5, height: 12)
+                                .position(x: xA, y: geo.size.height * 0.5)
+                        }
+
+                        // Chapter Markers
+                        if !playerController.chapters.isEmpty {
+                            ForEach(playerController.chapters) { chapter in
+                                if chapter.startTime > 0.5 && chapter.startTime < timeState.duration - 0.5 {
+                                    let x = inset + usable * CGFloat(chapter.startTime / timeState.duration)
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.5))
+                                        .frame(width: 2, height: 7)
+                                        .position(x: x, y: geo.size.height * 0.5)
+                                }
                             }
                         }
                     }

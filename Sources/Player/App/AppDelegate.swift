@@ -150,12 +150,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 return event
             }
 
-            // Escape (keyCode 53): Dismiss Media Statistics HUD if presented, or exit Full Screen
+            // Escape (keyCode 53): Dismiss centered overlays (Movie Inspector / Up Next), or exit Full Screen
             if keyCode == 53 {
-                if MainActor.assumeIsolated({ MediaCoordinator.shared.isInspectorPresented }) {
+                let hasInspector = MainActor.assumeIsolated { MediaCoordinator.shared.isInspectorPresented }
+                let hasSidebar = MainActor.assumeIsolated { PlaylistManager.shared.isSidebarPresented }
+                if hasInspector || hasSidebar {
                     MainActor.assumeIsolated {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                             MediaCoordinator.shared.isInspectorPresented = false
+                            PlaylistManager.shared.isSidebarPresented = false
                         }
                     }
                     return nil
@@ -279,6 +282,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 return nil
             }
 
+            // B / b (keyCode 11 or char "b"): Cycle A–B Loop (Set A → Set B → Clear)
+            if keyCode == 11 || chars == "b" {
+                Task { @MainActor in
+                    PlayerController.shared.cycleABLoop()
+                }
+                return nil
+            }
+
             // . (keyCode 47 or char "."): Step Forward 1 Frame
             if !isShift && (keyCode == 47 || chars == ".") {
                 Task { @MainActor in
@@ -300,11 +311,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
-        guard let first = urls.first else { return }
+        guard !urls.isEmpty else { return }
         Task { @MainActor in
-            if first.isFileURL {
-                MediaCoordinator.shared.openLocalFile(url: first)
-            } else {
+            let fileURLs = urls.filter { $0.isFileURL }
+            if !fileURLs.isEmpty {
+                PlaylistManager.shared.openURLs(fileURLs)
+            } else if let first = urls.first {
                 MediaCoordinator.shared.openOnlineURL(string: first.absoluteString)
             }
             WindowManager.shared.mainWindow?.makeKeyAndOrderFront(nil)
@@ -312,10 +324,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func application(_ application: NSApplication, openFiles filenames: [String]) {
-        guard let first = filenames.first else { return }
-        let url = URL(fileURLWithPath: first)
+        let urls = filenames.map { URL(fileURLWithPath: $0) }
+        guard !urls.isEmpty else {
+            application.reply(toOpenOrPrint: .failure)
+            return
+        }
         Task { @MainActor in
-            MediaCoordinator.shared.openLocalFile(url: url)
+            PlaylistManager.shared.openURLs(urls)
             WindowManager.shared.mainWindow?.makeKeyAndOrderFront(nil)
         }
         application.reply(toOpenOrPrint: .success)

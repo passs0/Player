@@ -16,53 +16,83 @@ public struct MediaInspectorView: View {
     }
 
     public var body: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 6) {
-            inspectorRow(
-                label: "Source:",
-                value: sourceName,
-                subvalue: containerFormat
-            )
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Movie Inspector")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.92))
 
-            if let format = formatString {
-                inspectorRow(label: "Format:", value: format)
+                Spacer()
+
+                Button {
+                    if let onClose {
+                        onClose()
+                    } else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            coordinator.isInspectorPresented = false
+                        }
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.75))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+                .help("Close (⌘I)")
             }
 
-            if let fps = fpsString {
-                inspectorRow(label: "FPS:", value: fps)
-            }
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 6) {
+                inspectorRow(
+                    label: "Source:",
+                    value: sourceName,
+                    subvalue: containerFormat
+                )
 
-            if let color = colorString {
-                inspectorRow(label: "Color:", value: color)
-            }
+                if let format = formatString {
+                    inspectorRow(label: "Format:", value: format)
+                }
 
-            if let audio = audioString {
-                inspectorRow(label: "Audio:", value: audio)
-            }
+                if let fps = fpsString {
+                    inspectorRow(label: "FPS:", value: fps)
+                }
 
-            if let size = fileSizeString {
-                inspectorRow(label: "Data Size:", value: size)
-            }
+                if let color = colorString {
+                    inspectorRow(label: "Color:", value: color)
+                }
 
-            if let bitrate = currentBitrate {
-                inspectorRow(label: "Data Rate:", value: bitrate)
-            }
+                if let audio = audioString {
+                    inspectorRow(label: "Audio:", value: audio)
+                }
 
-            if let duration = durationString {
-                inspectorRow(label: "Duration:", value: duration)
-            }
+                if let size = fileSizeString {
+                    inspectorRow(label: "Data Size:", value: size)
+                }
 
-            if metricsManager.liveMetrics.droppedFrames > 0 {
-                inspectorRow(label: "Dropped:", value: "\(metricsManager.liveMetrics.droppedFrames) frames")
+                if let bitrate = currentBitrate {
+                    inspectorRow(label: "Data Rate:", value: bitrate)
+                }
+
+                if let duration = durationString {
+                    inspectorRow(label: "Duration:", value: duration)
+                }
+
+                if metricsManager.liveMetrics.droppedFrames > 0 {
+                    inspectorRow(label: "Dropped:", value: "\(metricsManager.liveMetrics.droppedFrames) frames")
+                }
             }
+            .monospacedDigit()
+            .textSelection(.enabled)
         }
-        .monospacedDigit()
-        .textSelection(.enabled)
         .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
-        .frame(width: 304, alignment: .leading)
+        .padding(.vertical, 14)
+        .frame(width: 324, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(InspectorVibrancyBackground().ignoresSafeArea())
+        .playerLiquidGlass(cornerRadius: 22)
+        .onTapGesture {
+            // Absorb taps inside the inspector card
+        }
         .task(id: coordinator.isInspectorPresented) {
             guard coordinator.isInspectorPresented else { return }
             while !Task.isCancelled {

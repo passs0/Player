@@ -93,9 +93,29 @@ public final class NowPlayingManager: ObservableObject {
             return .success
         }
 
-        // Disable track skipping until playlist support is activated in v0.2.0
+        // Queue Track Navigation
         commandCenter.nextTrackCommand.isEnabled = false
+        commandCenter.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard self != nil else { return }
+                PlaylistManager.shared.playNext()
+            }
+            return .success
+        }
+
         commandCenter.previousTrackCommand.isEnabled = false
+        commandCenter.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard self != nil else { return }
+                PlaylistManager.shared.playPrevious()
+            }
+            return .success
+        }
+    }
+
+    public func updateQueueAvailability() {
+        commandCenter.nextTrackCommand.isEnabled = PlaylistManager.shared.hasNext
+        commandCenter.previousTrackCommand.isEnabled = PlaylistManager.shared.hasPrevious
     }
 
     /// Informs Now Playing that a new media source or metadata has been loaded.

@@ -76,6 +76,7 @@ public struct PlayerApp: App {
 struct PlayerCommands: Commands {
     @ObservedObject var windowManager = WindowManager.shared
     @ObservedObject var playerController = PlayerController.shared
+    @ObservedObject var playlistManager = PlaylistManager.shared
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
@@ -89,6 +90,11 @@ struct PlayerCommands: Commands {
                 PlayerCommands.openFileDialog()
             }
             .keyboardShortcut("o", modifiers: .command)
+
+            Button("Open Folder…") {
+                PlayerCommands.openFolderDialog()
+            }
+            .keyboardShortcut("o", modifiers: [.shift, .command])
 
             Button("Open Location…") {
                 NotificationCenter.default.post(name: .openURLSheetNotification, object: nil)
@@ -157,6 +163,28 @@ struct PlayerCommands: Commands {
             }
             .keyboardShortcut("l", modifiers: [.option, .command])
 
+            Menu("A–B Loop") {
+                Button("Set Point A") {
+                    PlayerController.shared.setABLoopStart()
+                }
+                Button("Set Point B") {
+                    PlayerController.shared.setABLoopEnd()
+                }
+                .disabled(playerController.abLoopStart == nil)
+                Divider()
+                Button("Clear A–B Loop") {
+                    PlayerController.shared.clearABLoop()
+                }
+                .disabled(playerController.abLoopStart == nil && playerController.abLoopEnd == nil)
+            }
+
+            Divider()
+
+            Button(playlistManager.isSidebarPresented ? "Hide Up Next Sidebar" : "Show Up Next Sidebar") {
+                PlaylistManager.shared.toggleSidebar()
+            }
+            .keyboardShortcut("u", modifiers: [.shift, .command])
+
             Divider()
 
             Menu("Chapters") {
@@ -193,8 +221,12 @@ struct PlayerCommands: Commands {
             Divider()
 
             Button("Movie Inspector") {
-                withAnimation {
-                    MediaCoordinator.shared.isInspectorPresented.toggle()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    let next = !MediaCoordinator.shared.isInspectorPresented
+                    if next {
+                        PlaylistManager.shared.isSidebarPresented = false
+                    }
+                    MediaCoordinator.shared.isInspectorPresented = next
                 }
             }
             .keyboardShortcut("i", modifiers: .command)
@@ -225,6 +257,26 @@ struct PlayerCommands: Commands {
                 PlayerController.shared.seekRelative(seconds: -30)
             }
             .keyboardShortcut(.leftArrow, modifiers: .command)
+
+            Divider()
+
+            Button("Previous in Queue") {
+                PlaylistManager.shared.playPrevious()
+            }
+            .keyboardShortcut("[", modifiers: [.shift, .command])
+            .disabled(!playlistManager.hasPrevious)
+
+            Button("Next in Queue") {
+                PlaylistManager.shared.playNext()
+            }
+            .keyboardShortcut("]", modifiers: [.shift, .command])
+            .disabled(!playlistManager.hasNext)
+
+            Toggle("Continuous Playback", isOn: $playlistManager.isContinuousPlaybackEnabled)
+
+            Button(playlistManager.repeatMode == .all ? "Disable Queue Repeat" : "Repeat Queue") {
+                PlaylistManager.shared.toggleRepeatMode()
+            }
 
             Divider()
 
@@ -342,8 +394,8 @@ struct PlayerCommands: Commands {
     public static func openFileDialog() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
         let mediaExtensions = [
             "flac", "alac", "m4a", "aac", "wav", "aiff", "ogg", "opus",
             "mkv", "webm", "avi", "ts", "flv", "m4v", "thd", "truehd"
@@ -351,9 +403,23 @@ struct PlayerCommands: Commands {
         panel.allowedContentTypes = [
             .movie, .video, .quickTimeMovie, .mpeg4Movie, .audio, .mp3
         ] + mediaExtensions.compactMap { UTType(filenameExtension: $0) }
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let urls = panel.urls
+            Task { @MainActor in
+                PlaylistManager.shared.openURLs(urls)
+            }
+        }
+    }
+
+    @MainActor
+    public static func openFolderDialog() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             Task { @MainActor in
-                MediaCoordinator.shared.openLocalFile(url: url)
+                PlaylistManager.shared.openFolder(url)
             }
         }
     }

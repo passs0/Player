@@ -64,15 +64,14 @@ public struct MainWindowView: View {
             .onChange(of: coordinator.extractedOnlineInfo?.duration) { newDuration in
                 if let d = newDuration, d > 0 {
                     playerController.setKnownDuration(d)
+                    PlaylistManager.shared.updateCurrentMetadata(duration: d)
                 }
             }
             .onChange(of: coordinator.extractedOnlineInfo?.title) { newTitle in
                 if let t = newTitle, !t.isEmpty {
                     windowManager.setMediaDocument(url: nil, title: t)
+                    PlaylistManager.shared.updateCurrentMetadata(title: t)
                 }
-            }
-            .onChange(of: coordinator.isInspectorPresented) { isPresented in
-                InspectorPanelController.shared.setVisible(isPresented, relativeTo: windowManager.mainWindow)
             }
     }
 
@@ -99,6 +98,7 @@ public struct MainWindowView: View {
             playerController.saveCurrentPosition()
             playerController.pause()
             playerController.reset()
+            PlaylistManager.shared.reset()
             coordinator.stop()
             windowManager.transitionToWelcome()
         } else {
@@ -135,6 +135,7 @@ public struct MainWindowView: View {
     private func handleProbeChange(_ probe: MediaProbeResult?) {
         if let d = probe?.duration, d > 0 {
             playerController.setKnownDuration(d)
+            PlaylistManager.shared.updateCurrentMetadata(duration: d)
         }
         if let video = probe?.primaryVideo, let w = video.width, let h = video.height, w > 0, h > 0 {
             let size = CGSize(width: w, height: h)
