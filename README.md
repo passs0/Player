@@ -15,7 +15,11 @@
 </p>
 
 <p align="center">
-  <img src="assets/preview.png" width="640" alt="Player" />
+  <img src="assets/preview.png" width="640" alt="Player Welcome" />
+</p>
+
+<p align="center">
+  <img src="assets/preview_playing.png" width="640" alt="Player Playback" />
 </p>
 
 ---
