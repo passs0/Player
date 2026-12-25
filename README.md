@@ -26,13 +26,13 @@
 
 ## What it does
 
-- **Native Apple-first playback:** Plays MP4, MOV, MKV, and WebM directly through Apple frameworks (`AVPlayer`, `AVSampleBufferDisplayLayer`, and `VideoToolbox`) without spawning `ffmpeg` or `ffprobe` for supported codecs (H.264, HEVC, VP9, hardware AV1, AAC, Opus, AC-3, E-AC-3, FLAC, MP3, PCM). Falls back to `ffmpeg` only when a container or codec needs it.
-- **Fast scrubbing with previews:** Uses a dual-lane `VideoToolbox` chase engine and byte-budgeted frame cache for local files, plus a floating preview bubble (`VideoToolbox` thumbnails locally, storyboard spritesheets on YouTube).
-- **QuickTime-style window chrome:** Opens at each video's native size and aspect ratio with a hidden titlebar, fading traffic lights (respecting Reduce Motion), seamless Light/Dark Mode welcome screen, and playback speeds from `0.25×` to `4×`.
-- **Web streams:** Plays HLS manifests directly in `AVPlayer` with adaptive quality fallback and automatic stall recovery, using `yt-dlp` only for web page URLs.
+- **Native Apple-first playback:** Plays MP4, MOV, M4V, MKV, and WebM directly on macOS hardware without spawning `ffmpeg` or `ffprobe` for supported codecs (H.264, HEVC, VP9, hardware AV1, AAC, Opus, AC-3, E-AC-3, FLAC, MP3, PCM), falling back to `ffmpeg` only when needed.
+- **Fast scrubbing with previews:** Keeps a memory-bounded local frame cache for instant scrubbing and shows a floating thumbnail preview bubble for local videos and YouTube storyboards.
+- **QuickTime-style window chrome:** Opens at each video's native size and aspect ratio with a hidden titlebar, fading traffic lights (respecting Reduce Motion), Light/Dark Mode welcome screen, Liquid Glass controls, and playback speeds from `0.25×` to `4×`.
+- **Web streams:** Plays HLS streams directly with adaptive quality fallback, stall recovery, and quiet background caching for smooth scrubbing and faster speeds, using `yt-dlp` only for web page URLs.
 - **Super-Resolution:** Real-time Apple MetalFX upscaling with an adjustable sharpness slider.
-- **Subtitles and audio:** OpenSubtitles search (`⌥⌘S`), delay controls (`G` / `H`), clean non-overlapping cues, sidecar SRT/ASS/VTT files, surround sound, and lossless audio with cover art.
-- **Queue, chapters & A–B loop:** Folder and multi-file **Up Next** sidebar (`⇧⌘U`) with continuous playback, chapter markers (`⌘[` / `⌘]`), and A–B loop (`B`).
+- **Subtitles and audio:** OpenSubtitles search (`⌥⌘S`), delay controls (`G` / `H`), placement toggle (`Z`), sidecar SRT/ASS/VTT/LRC files, surround sound, dialogue enhancement, and lossless audio with cover art and a waveform bar.
+- **Queue, chapters & A–B loop:** Folder and multi-file **Up Next** sidebar (`⇧⌘U`) with continuous playback, chapter markers (`⌘[` / `⌘]`) with scrubber ticks, and A–B loop (`B`).
 
 ## How it compares
 
@@ -45,7 +45,7 @@
 | **Scrubbing previews** | Local + YouTube | No | Local only | No | Local only |
 | **Web URLs (`yt-dlp`)** | Built-in | No | Built-in | Limited | No |
 | **Hardware upscaling** | Apple MetalFX | No | Custom shaders | Basic | Custom |
-| **OpenSubtitles search** | Built-in (`MovieHash`) | No | Plugin / built-in | Extension | Built-in |
+| **OpenSubtitles search** | Built-in | No | Plugin / built-in | Extension | Built-in |
 | **SMB / Plex / Jellyfin library** | No | No | No | Yes | Yes |
 | **Playlists & video editing** | Playlists (Up Next) | Trim / Split | Playlists | Playlists | Library |
 | **Intel Mac support** | No (Apple Silicon) | Yes | Yes | Yes | Yes |
@@ -69,7 +69,6 @@ Or build from source:
 ```zsh
 git clone https://github.com/passs0/player.git && cd player
 ./build_app.sh
-cp -R build/Player.app /Applications/
 ```
 
 ## Credits
